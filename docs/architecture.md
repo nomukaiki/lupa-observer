@@ -1,29 +1,67 @@
-# Architecture (draft)
-
-Lupa follows the usual analytics pipeline:
+# Architecture
 
 ```
-apps / services --(SDK or HTTP)--> ingest API --> queue --> event store --> query API --> dashboard
+website ──lupa.js──┐
+                   ├─HTTPS─▶ collector ──▶ ClickHouse ──▶ query API ──▶ dashboard
+iOS app ──Swift────┘         (service/)     events        (service/)     (service/public)
 ```
 
-## Open decisions
+One service does all of it, and one ClickHouse table holds the events. The service keeps nothing in memory between requests except failed sign-in attempts, so it can scale to zero and to several instances.
 
-- Language and framework for the ingest and query APIs.
-- Event store (for example ClickHouse, PostgreSQL with TimescaleDB, or DuckDB for a small first version).
-- Dashboard stack.
-- Hosting, and how `lupa.observer` is served (Cloudflare in front of it is the current plan).
-- Privacy rules: what is collected by default, retention, and how personal data is avoided or hashed.
+## Decisions
 
-## Event shape (first idea)
+| Decision | Why |
+|----------|-----|
+| Own SDKs and collector, no GA4 or Firebase | Events arrive in seconds and stay ours |
+| ClickHouse serves everything; BigQuery only for archives and heavy one-off queries | Fast dashboards at a flat cost |
+| TypeScript on plain Node 22, no runtime dependencies | Same language as the web SDK; nothing to compile, patch or audit |
+| No Postgres yet: apps are a setting | A handful of our own apps does not need sign-up or an admin screen |
+| No queue in front of ClickHouse | A request is acknowledged only once ClickHouse has written it; until then the SDKs keep the events and send again |
+| One shared password for the dashboard | One user. Replace it before inviting anyone |
+
+## An event's way in
+
+`POST /v1/events`, up to 100 events and 512 KB:
 
 ```json
 {
-  "app_id": "my-app",
-  "event": "button_clicked",
-  "timestamp": "2026-12-23T21:00:00Z",
-  "anonymous_id": "b3f1...",
-  "session_id": "9c2e...",
-  "properties": { "button": "signup" },
-  "context": { "platform": "web", "version": "1.4.0" }
+  "write_key": "lw_…",
+  "sent_at": "2026-12-23T21:00:05Z",
+  "context": { "platform": "ios", "app_version": "1.4", "os": "iOS", "os_version": "18.2", "device": "iPhone17,1", "locale": "en-GB", "sdk_name": "lupa-swift", "sdk_version": "0.1.0" },
+  "events": [
+    {
+      "id": "b3f1…", "type": "track", "name": "trip_added", "timestamp": "2026-12-23T21:00:00Z",
+      "anonymous_id": "9c2e…", "user_id": "optional", "session_id": "77aa…",
+      "page": "Trips", "properties": { "from": "LST" }
+    }
+  ]
 }
 ```
+
+`type` is `track`, `page`, `screen` or `identify`. Web events can also carry `referrer` and `utm`.
+
+| Answer | Meaning | What an SDK does |
+|--------|---------|------------------|
+| 202 `{ accepted, rejected }` | Stored. Malformed events, and those over 30 days old, are left out and counted | Forgets the batch |
+| 400, 401, 403, 413 | Will never work | Forgets the batch |
+| 408, 429, 5xx, no answer | Not stored | Keeps it and tries again, waiting longer each time |
+
+- **Sent twice, stored once.** The event id is part of the table's sorting key, `ReplacingMergeTree` drops the copies, and queries read with `FINAL`.
+- **Wrong device clocks** are corrected with `sent_at` when they are more than 5 minutes off.
+- **People.** Once an anonymous id is seen with a user id, all its events count as that user, including those from before signing in.
+- **Tenants.** `workspace_id` comes first in the sorting key and is in every query. There is one workspace today.
+
+## Privacy
+
+- The IP address is never stored. The country comes from the `CF-IPCountry` header that Cloudflare adds (`LUPA_COUNTRY_HEADER` names another), so without a proxy in front there is no country, and a client could make one up. The host's own request logs may still hold IP addresses for a while: Cloud Run's do.
+- The web SDK sends the path of a page, never its query string, and only the host of the page that linked to it.
+- Browser and system are stored as families ("Safari", "iOS"), not as the full user agent.
+- The SDKs keep a random id on the device but set no cookies. In the EU and UK that id needs consent just as a cookie does: use `requireConsent`, or `persistence: "memory"` on the web.
+- Both SDKs have `optOut()`, which also deletes what is on the device.
+
+## Next
+
+1. Deployment on Google Cloud.
+2. Archive to Cloud Storage as Parquet: today ClickHouse holds the only copy.
+3. Connectors for App Store Connect and Google Play, into a `metric_observations` table.
+4. Funnels and retention.
