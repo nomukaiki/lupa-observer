@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Sign in · Lupa</title>
+  <link rel="icon" href="/icon.svg">
+  <link rel="stylesheet" href="/dashboard.css">
+  <script type="module" src="/dashboard.js"></script>
+</head>
+<body class="login">
+  <form class="card" method="post" action="/login">
+    <h1><img src="/icon.svg" alt="" width="28" height="28"> Lupa</h1>
+    <label for="password">Password</label>
+    <input id="password" name="password" type="password" autocomplete="current-password" required autofocus>
+    <p id="login-error" role="alert" hidden></p>
+    <button type="submit">Sign in</button>
+  </form>
+</body>
+</html>

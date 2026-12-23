@@ -1,0 +1,14 @@
+{
+  "name": "@lupa-observer/service",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "node src/main.ts",
+    "dev": "node --watch --env-file=.env src/main.ts",
+    "seed": "node --env-file=.env scripts/seed.ts",
+    "typecheck": "tsc --noEmit",
+    "test": "node --test 'test/*.test.ts'",
+    "test:clickhouse": "node --test 'test/clickhouse/*.test.ts'"
+  }
+}
