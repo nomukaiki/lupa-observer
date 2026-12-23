@@ -6,6 +6,7 @@ import { createHandler } from "./server.ts";
 
 const config = loadConfig();
 const db = new ClickHouse(config.clickhouse);
+await db.ready(3 * 60_000);
 const applied = await migrate(db, config.clickhouse.database);
 if (applied.length > 0) console.log(`Applied migrations: ${applied.join(", ")}`);
 

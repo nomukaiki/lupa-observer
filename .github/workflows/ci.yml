@@ -43,3 +43,17 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: docker build -t lupa .
+
+  terraform:
+    name: Terraform
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    container: hashicorp/terraform:1.13
+    defaults:
+      run:
+        working-directory: infra
+    steps:
+      - uses: actions/checkout@v4
+      - run: terraform fmt -check -diff
+      - run: terraform init -backend=false
+      - run: terraform validate

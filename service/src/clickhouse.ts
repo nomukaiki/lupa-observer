@@ -44,6 +44,21 @@ export class ClickHouse implements Store {
     await this.request({}, sql, opts.useDatabase ?? true);
   }
 
+  /** Waits for a server that is still starting, such as one whose machine has just been made. */
+  async ready(timeoutMs: number): Promise<void> {
+    const deadline = Date.now() + timeoutMs;
+    for (;;) {
+      try {
+        await this.request({}, "SELECT 1", false);
+        return;
+      } catch (error) {
+        if (Date.now() > deadline) throw error;
+        console.warn(`Waiting for ClickHouse: ${(error as Error).message}`);
+        await new Promise((resolve) => setTimeout(resolve, 3_000));
+      }
+    }
+  }
+
   private async request(search: Record<string, string>, body: string, useDatabase = true): Promise<string> {
     const url = new URL(this.config.url);
     for (const [key, value] of Object.entries(search)) url.searchParams.set(key, value);

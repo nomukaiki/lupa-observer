@@ -9,9 +9,10 @@ Website: [lupa.observer](https://lupa.observer) (planned)
 | [`service/`](service) | The collector, the event store's schema, the query API and the dashboard: one Node 22 service on ClickHouse |
 | [`sdk/js/`](sdk/js) | SDK for websites: a 2 KB script, or an npm package |
 | [`sdk/swift/`](sdk/swift) | SDK for iPhone, Watch, Mac, TV and Vision apps, as a Swift package |
+| [`infra/`](infra) | Terraform for Google Cloud: Cloud Run, and ClickHouse on a small VM |
 | [`docs/architecture.md`](docs/architecture.md) | How it fits together, and why |
 
-Not built yet: the connectors that pull App Store, Google Play and GA4 data, funnels and retention, and the Google Cloud deployment.
+Not built yet: the connectors that pull App Store, Google Play and GA4 data, and funnels and retention.
 
 ## Run it
 

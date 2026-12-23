@@ -14,6 +14,7 @@ One service does all of it, and one ClickHouse table holds the events. The servi
 |----------|-----|
 | Own SDKs and collector, no GA4 or Firebase | Events arrive in seconds and stay ours |
 | ClickHouse serves everything; BigQuery only for archives and heavy one-off queries | Fast dashboards at a flat cost |
+| ClickHouse on one small VM, not ClickHouse Cloud | Live events would keep a paid-by-the-hour service awake all day. One machine means a minute away at a restart, which the SDKs bridge |
 | TypeScript on plain Node 22, no runtime dependencies | Same language as the web SDK; nothing to compile, patch or audit |
 | No Postgres yet: apps are a setting | A handful of our own apps does not need sign-up or an admin screen |
 | No queue in front of ClickHouse | A request is acknowledged only once ClickHouse has written it; until then the SDKs keep the events and send again |
@@ -61,7 +62,6 @@ One service does all of it, and one ClickHouse table holds the events. The servi
 
 ## Next
 
-1. Deployment on Google Cloud.
-2. Archive to Cloud Storage as Parquet: today ClickHouse holds the only copy.
-3. Connectors for App Store Connect and Google Play, into a `metric_observations` table.
-4. Funnels and retention.
+1. Archive to Cloud Storage as Parquet: today the disk snapshots are the only other copy.
+2. Connectors for App Store Connect and Google Play, into a `metric_observations` table.
+3. Funnels and retention.
