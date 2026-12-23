@@ -1,0 +1,28 @@
+output "url" {
+  description = "Where Lupa runs. The dashboard is at /, and the SDKs take this as their endpoint."
+  value       = google_cloud_run_v2_service.lupa.uri
+}
+
+output "domains" {
+  description = "Custom domains; each needs a CNAME to ghs.googlehosted.com."
+  value       = local.domains
+}
+
+output "write_keys" {
+  description = "The key each app's SDK sends."
+  value       = { for id, key in random_id.write_key : id => key.hex }
+}
+
+output "dashboard_password" {
+  description = "terraform output -raw dashboard_password"
+  value       = random_password.secret["dashboard-password"].result
+  sensitive   = true
+}
+
+output "image_repository" {
+  value = "${google_artifact_registry_repository.images.registry_uri}/service"
+}
+
+output "build_service_account" {
+  value = google_service_account.build.id
+}

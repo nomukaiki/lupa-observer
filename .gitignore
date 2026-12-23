@@ -23,3 +23,11 @@ tmp/
 
 # Logs
 *.log
+
+# Swift and Terraform
+.build/
+.swiftpm/
+Package.resolved
+.terraform/
+*.tfvars
+*.tfplan

@@ -4,23 +4,56 @@ Lupa is an analytics platform that collects usage data from applications and ser
 
 Website: [lupa.observer](https://lupa.observer) (planned)
 
-## Goals
+| Folder | What it is |
+|--------|------------|
+| [`service/`](service) | The collector, the event store's schema, the query API and the dashboard: one Node 22 service on ClickHouse |
+| [`sdk/js/`](sdk/js) | SDK for websites: a 2 KB script, or an npm package |
+| [`sdk/swift/`](sdk/swift) | SDK for iPhone, Watch, Mac, TV and Vision apps, as a Swift package |
+| [`infra/`](infra) | Terraform for Google Cloud: Cloud Run, and ClickHouse on a small VM |
+| [`docs/architecture.md`](docs/architecture.md) | How it fits together, and why |
 
-- **Collect** usage events from web apps, mobile apps, backend services and APIs with a small, privacy-friendly SDK and an HTTP ingestion endpoint.
-- **Store** events efficiently so they can be queried by time, application, user segment and event properties.
-- **Display** the data in dashboards: active users, sessions, feature usage, funnels, retention, errors and latency.
+Not built yet: the connectors that pull App Store, Google Play and GA4 data, and funnels and retention.
 
-## Planned components
+## Run it
 
-| Component | Purpose |
-|-----------|---------|
-| `sdk/` | Client libraries that send events to Lupa |
-| `ingest/` | HTTP API that receives, validates and queues events |
-| `storage/` | Event store and the schemas behind it |
-| `dashboard/` | Web app for exploring and visualising usage |
+You need Node 22.18 or later and Docker.
 
-None of these exist yet: this repository is the starting point. See [docs/architecture.md](docs/architecture.md) for the open design questions.
+```bash
+npm install
+npm run build
+docker compose -f service/compose.yaml up -d
+cp service/.env.example service/.env
+npm run dev -w service
+```
 
-## Status
+Open http://localhost:8080 and sign in with the password in `service/.env`. To fill it with invented visits:
 
-Early planning.
+```bash
+npm run seed -w service
+```
+
+## Test it
+
+```bash
+npm run typecheck
+npm test
+npm run test:clickhouse -w service   # needs the ClickHouse from compose.yaml
+swift test                           # on a Mac, or in the swift:6.2 Docker image
+```
+
+The browser tests need Playwright's Chromium once: `npx playwright install chromium-headless-shell`.
+
+## Add an app
+
+Apps are listed in the `LUPA_APPS` setting, as JSON:
+
+```json
+[
+  { "id": "example.com", "name": "example.com", "writeKey": "lw_…", "origins": ["https://example.com"] },
+  { "id": "my-app", "name": "My App", "writeKey": "lw_…" }
+]
+```
+
+- `writeKey` is any unique text of 8 characters or more, for example `lw_$(openssl rand -hex 12)`. It ends up in the page or the app, so it names the app and is not a secret.
+- `origins` limits a website's key to that website. Leave it out for native apps.
+- One product on several platforms can share one entry: the dashboard has a platform filter.

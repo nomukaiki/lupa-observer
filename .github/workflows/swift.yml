@@ -1,0 +1,23 @@
+name: Swift SDK
+on:
+  push:
+    branches: [main]
+    paths: [Package.swift, sdk/swift/**, .github/workflows/swift.yml]
+  pull_request:
+    paths: [Package.swift, sdk/swift/**, .github/workflows/swift.yml]
+permissions:
+  contents: read
+concurrency:
+  group: swift-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  swift:
+    name: Test and build for Apple platforms
+    runs-on: macos-26
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - run: swift test
+      - run: xcodebuild build -quiet -scheme Lupa -destination 'generic/platform=iOS' CODE_SIGNING_ALLOWED=NO
+      - run: xcodebuild build -quiet -scheme Lupa -destination 'generic/platform=watchOS' CODE_SIGNING_ALLOWED=NO

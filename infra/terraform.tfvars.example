@@ -1,0 +1,8 @@
+project_id = "my-project-123456"
+region     = "europe-west1"
+domain     = "" # "lupa.observer" once it is verified in Search Console
+
+apps = {
+  "example.com" = { name = "example.com", origins = ["https://example.com", "https://www.example.com"] }
+  "my-app"      = { name = "My App" }
+}

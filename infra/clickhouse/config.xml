@@ -1,0 +1,29 @@
+<!-- Server settings for a machine with 4 GB of memory. ClickHouse's own expect far more. -->
+<clickhouse>
+    <max_server_memory_usage_to_ram_ratio>0.75</max_server_memory_usage_to_ram_ratio>
+    <mark_cache_size>268435456</mark_cache_size>
+    <max_concurrent_queries>50</max_concurrent_queries>
+
+    <logger>
+        <level>warning</level>
+        <console>1</console>
+    </logger>
+
+    <!-- ClickHouse logs about itself into tables that would outgrow our events. Keep a week of queries, and none of the rest. -->
+    <query_log>
+        <ttl>event_date + INTERVAL 7 DAY</ttl>
+    </query_log>
+    <query_thread_log remove="1"/>
+    <query_views_log remove="1"/>
+    <query_metric_log remove="1"/>
+    <part_log remove="1"/>
+    <trace_log remove="1"/>
+    <text_log remove="1"/>
+    <metric_log remove="1"/>
+    <latency_log remove="1"/>
+    <asynchronous_metric_log remove="1"/>
+    <asynchronous_insert_log remove="1"/>
+    <processors_profile_log remove="1"/>
+    <opentelemetry_span_log remove="1"/>
+    <error_log remove="1"/>
+</clickhouse>

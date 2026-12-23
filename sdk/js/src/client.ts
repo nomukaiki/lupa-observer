@@ -1,0 +1,287 @@
+import { Store } from "./store.ts";
+import { VERSION } from "./version.ts";
+
+export type Properties = Record<string, string | number | boolean | null | undefined>;
+
+export interface Options {
+  /** Says which app the events belong to. Not a secret. */
+  writeKey: string;
+  /** Where Lupa runs, e.g. "https://ingest.lupa.observer", or a path on your own site that forwards there. */
+  endpoint: string;
+  appVersion?: string;
+  /** Send a page view on load and whenever the path changes. Default true. */
+  autoPageViews?: boolean;
+  /**
+   * "local" keeps a random id in localStorage, so a returning visitor counts
+   * once. "memory" keeps nothing on the device: every page load is a new visitor.
+   */
+  persistence?: "local" | "memory";
+  /** Store and send nothing until optIn() is called. Default false. */
+  requireConsent?: boolean;
+}
+
+interface Event {
+  id: string;
+  type: "track" | "page" | "identify";
+  name: string;
+  timestamp: string;
+  anonymous_id: string;
+  user_id?: string;
+  session_id: string;
+  page: string;
+  referrer?: string;
+  utm?: { source?: string; medium?: string; campaign?: string };
+  properties?: Properties;
+}
+
+const FLUSH_MS = 3_000;
+const BATCH = 20;
+const MAX_QUEUE = 500;
+const MAX_RETRY_MS = 60_000;
+const SESSION_MS = 30 * 60_000;
+/** Browsers refuse a keepalive request with a body over 64 KiB. */
+const MAX_KEEPALIVE = 60_000;
+
+export class Lupa {
+  private readonly options: Options;
+  private readonly url: string;
+  /** What visitors may refuse: ids and unsent events. */
+  private readonly store: Store;
+  /** The visitor's own yes or no, which has to be remembered either way. */
+  private readonly choice = new Store(true);
+  private queue: Event[] = [];
+  private sending = false;
+  private failures = 0;
+  private timer: ReturnType<typeof setTimeout> | undefined;
+  private path: string | null = null;
+
+  constructor(options: Options) {
+    if (!options.writeKey) throw new Error("Lupa needs a writeKey");
+    if (!options.endpoint) throw new Error("Lupa needs an endpoint");
+    this.options = options;
+    this.url = `${options.endpoint.replace(/\/+$/, "")}/v1/events`;
+    this.store = new Store(options.persistence !== "memory");
+    if (this.enabled) this.restoreQueue();
+    this.listen();
+    if (options.autoPageViews !== false) this.watchPages();
+  }
+
+  track(name: string, properties?: Properties): void {
+    this.add("track", name, { properties });
+  }
+
+  /** Counts a page view. Only needed with autoPageViews off, or to name a page yourself. */
+  page(path: string = location.pathname, properties?: Properties): void {
+    const first = this.path === null;
+    this.path = path;
+    this.add("page", "page_view", { page: path, ...(first ? { referrer: referrer() } : {}), utm: utm(), properties });
+  }
+
+  /**
+   * Ties this device to a signed-in person, so web and app use count as one.
+   * Give an internal id, never an email address or a name.
+   */
+  identify(userId: string): void {
+    if (!userId || !this.enabled) return;
+    this.store.set("user", userId);
+    this.add("identify", "identify");
+  }
+
+  /** Forgets the person and starts as a new visitor. Call it on sign-out. */
+  reset(): void {
+    for (const key of ["id", "user", "session"]) this.store.remove(key);
+  }
+
+  /** Stops collecting, and deletes what is stored on this device. */
+  optOut(): void {
+    this.reset();
+    this.queue = [];
+    this.store.remove("queue");
+    clearTimeout(this.timer);
+    this.timer = undefined;
+    this.choice.set("consent", "no");
+  }
+
+  optIn(): void {
+    if (this.enabled) return;
+    this.choice.set("consent", "yes");
+    if (this.options.autoPageViews !== false) {
+      this.path = null;
+      this.page();
+    }
+  }
+
+  /** Sends what is waiting now rather than within a few seconds. */
+  async flush(): Promise<void> {
+    clearTimeout(this.timer);
+    this.timer = undefined;
+    if (this.sending || this.queue.length === 0) return;
+    this.sending = true;
+    const batch = this.queue.slice(0, BATCH);
+    const done = await this.post(batch);
+    this.sending = false;
+    if (done) {
+      this.forget(batch);
+      this.failures = 0;
+    } else {
+      this.failures++;
+    }
+    if (this.queue.length === 0) return;
+    if (this.failures > 0) this.schedule(retryDelay(this.failures));
+    else if (this.queue.length >= BATCH) await this.flush();
+    else this.schedule(FLUSH_MS);
+  }
+
+  private get enabled(): boolean {
+    const choice = this.choice.get("consent");
+    return choice === "yes" || (choice !== "no" && !this.options.requireConsent);
+  }
+
+  private add(type: Event["type"], name: string, extra: Partial<Event> = {}): void {
+    if (!name || !this.enabled) return;
+    this.queue.push({
+      id: uuid(),
+      type,
+      name,
+      timestamp: new Date().toISOString(),
+      anonymous_id: this.anonymousId(),
+      user_id: this.store.get("user") ?? undefined,
+      session_id: this.sessionId(),
+      page: this.path ?? location.pathname,
+      ...extra,
+    });
+    if (this.queue.length > MAX_QUEUE) this.queue.splice(0, this.queue.length - MAX_QUEUE);
+    // While sends are failing, the retry already scheduled sets the pace.
+    if (this.queue.length >= BATCH && this.failures === 0) void this.flush();
+    else this.schedule(FLUSH_MS);
+  }
+
+  private schedule(ms: number): void {
+    if (this.sending) return; // flush() schedules what is left when it ends.
+    this.timer ??= setTimeout(() => void this.flush(), ms);
+  }
+
+  /** True when the events are dealt with: stored, or refused in a way that sending again cannot change. */
+  private async post(events: Event[]): Promise<boolean> {
+    const body = JSON.stringify({
+      write_key: this.options.writeKey,
+      sent_at: new Date().toISOString(),
+      context: {
+        platform: "web",
+        app_version: this.options.appVersion,
+        locale: navigator.language,
+        sdk_name: "lupa-web",
+        sdk_version: VERSION,
+      },
+      events,
+    });
+    try {
+      // A plain string goes as text/plain, which spares a CORS preflight per batch.
+      const response = await fetch(this.url, { method: "POST", body, credentials: "omit", keepalive: body.length < MAX_KEEPALIVE });
+      return response.ok || (response.status < 500 && response.status !== 429 && response.status !== 408);
+    } catch {
+      return false;
+    }
+  }
+
+  private forget(events: Event[]): void {
+    const sent = new Set(events.map((e) => e.id));
+    this.queue = this.queue.filter((e) => !sent.has(e.id));
+  }
+
+  private listen(): void {
+    document.addEventListener("visibilitychange", () => {
+      if (document.visibilityState !== "hidden") return;
+      // This may be the last chance to send, so do not wait for a send in progress.
+      for (let i = 0; i < this.queue.length; i += BATCH) {
+        const batch = this.queue.slice(i, i + BATCH);
+        void this.post(batch).then((done) => done && this.forget(batch));
+      }
+    });
+    addEventListener("pagehide", () => {
+      // The page cannot learn whether that arrived. Keep the events for the next
+      // page to send again: the server recognises an event it already has.
+      if (this.queue.length > 0 && this.enabled) this.store.set("queue", JSON.stringify(this.queue.slice(-100)));
+    });
+    addEventListener("online", () => void this.flush());
+  }
+
+  private restoreQueue(): void {
+    const saved = this.store.get("queue");
+    if (!saved) return;
+    this.store.remove("queue");
+    try {
+      this.queue = JSON.parse(saved);
+      this.schedule(FLUSH_MS);
+    } catch {
+      // Not ours, or damaged.
+    }
+  }
+
+  private watchPages(): void {
+    const changed = () => {
+      if (location.pathname !== this.path) this.page();
+    };
+    for (const method of ["pushState", "replaceState"] as const) {
+      const original = history[method];
+      history[method] = function (this: History, ...args: Parameters<History["pushState"]>) {
+        original.apply(this, args);
+        changed();
+      };
+    }
+    addEventListener("popstate", changed);
+    // Back to a page the browser had kept whole: a view, without a load.
+    addEventListener("pageshow", (event) => event.persisted && this.page());
+    if ((document as Document & { prerendering?: boolean }).prerendering) {
+      document.addEventListener("prerenderingchange", changed, { once: true });
+    } else {
+      changed();
+    }
+  }
+
+  private anonymousId(): string {
+    let id = this.store.get("id");
+    if (!id) {
+      id = uuid();
+      this.store.set("id", id);
+    }
+    return id;
+  }
+
+  /** Shared by the site's tabs; a new one starts after half an hour without events. */
+  private sessionId(): string {
+    const now = Date.now();
+    const [saved, last] = (this.store.get("session") ?? "").split("|");
+    const id = saved && now - Number(last) < SESSION_MS ? saved : uuid();
+    this.store.set("session", `${id}|${now}`);
+    return id;
+  }
+}
+
+function retryDelay(failures: number): number {
+  return Math.min(MAX_RETRY_MS, FLUSH_MS * 2 ** failures) * (0.5 + Math.random() / 2);
+}
+
+/** The other site's host only: the full address can say too much about the visitor. */
+function referrer(): string | undefined {
+  try {
+    const { host } = new URL(document.referrer);
+    return host === location.host ? undefined : host;
+  } catch {
+    return undefined;
+  }
+}
+
+function utm(): Event["utm"] {
+  const q = new URLSearchParams(location.search);
+  const read = (name: string) => q.get(`utm_${name}`) ?? undefined;
+  const found = { source: read("source"), medium: read("medium"), campaign: read("campaign") };
+  return found.source || found.medium || found.campaign ? found : undefined;
+}
+
+function uuid(): string {
+  // randomUUID is missing on plain http pages.
+  if (crypto.randomUUID) return crypto.randomUUID();
+  const hex = Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, "0")).join("");
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-4${hex.slice(13, 16)}-a${hex.slice(17, 20)}-${hex.slice(20)}`;
+}
