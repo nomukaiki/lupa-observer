@@ -67,6 +67,12 @@ test("a storage failure asks the SDK to send again", async (t) => {
   assert.equal((await post(base, batch([event()]))).status, 503);
 });
 
+test("answers health checks without a password", async (t) => {
+  const response = await fetch(`${await serve(t, memoryStore())}/health`);
+  assert.equal(response.status, 200);
+  assert.deepEqual(await response.json(), { ok: true });
+});
+
 test("the dashboard and its data need the password", async (t) => {
   const base = await serve(t, memoryStore());
   assert.equal((await fetch(`${base}/api/apps`)).status, 401);
