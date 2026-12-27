@@ -56,6 +56,7 @@ Apps are listed in the `LUPA_APPS` setting, as JSON:
 
 - `writeKey` is any unique text of 8 characters or more, for example `lw_$(openssl rand -hex 12)`. It ends up in the page or the app, so it names the app and is not a secret.
 - `origins` limits a website's key to that website. Leave it out for native apps.
+- `site` is the app's website, for the Search view: whether crawlers may read it, what its pages say about themselves, and its searches in Google and Bing. It is the first of `origins` unless you set it. [infra/README.md](infra/README.md#search-engines) says how to connect Google and Bing.
 - One product on several platforms can share one entry: the dashboard has a platform filter.
 
 Once an app has sent views, its dashboard lists its screens. Drop a screenshot on each to see it beside its numbers, or add several at once: a file goes to the screen it is named after. For a website, this takes them, on a phone and on a computer:

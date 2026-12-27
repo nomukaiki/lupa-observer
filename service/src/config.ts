@@ -9,6 +9,16 @@ export interface AppConfig {
   writeKey: string;
   /** Browser origins allowed to send with this key. Empty: any. Native apps send no origin. */
   origins: string[];
+  /** Its website, such as "https://example.com": what the Search view is about. Without one there is no such view. */
+  site?: string;
+}
+
+/** Access to search engines. The check of a site itself needs none. */
+export interface SearchConfig {
+  /** Google Search Console, as the service account the machine runs as. */
+  google?: { metadataUrl: string; api: string; inspectApi: string };
+  bing?: { apiKey: string; api: string };
+  indexNowUrl: string;
 }
 
 /** Google sign-in for the dashboard, open only to the listed addresses. */
@@ -33,6 +43,7 @@ export interface Config {
   countryHeader: string;
   /** Built browser SDK, served at /lupa.js. */
   webSdkPath: string;
+  search: SearchConfig;
 }
 
 const DEFAULT_SDK_PATH = fileURLToPath(new URL("../../sdk/js/dist/lupa.js", import.meta.url));
@@ -60,6 +71,21 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     sessionKey,
     countryHeader: (env.LUPA_COUNTRY_HEADER ?? "cf-ipcountry").toLowerCase(),
     webSdkPath: env.LUPA_WEB_SDK_PATH ?? DEFAULT_SDK_PATH,
+    search: parseSearch(env),
+  };
+}
+
+export function parseSearch(env: NodeJS.ProcessEnv): SearchConfig {
+  return {
+    ...(env.LUPA_SEARCH_CONSOLE === "on" && {
+      google: {
+        metadataUrl: "http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default",
+        api: "https://www.googleapis.com",
+        inspectApi: "https://searchconsole.googleapis.com",
+      },
+    }),
+    ...(env.BING_WEBMASTER_API_KEY && { bing: { apiKey: env.BING_WEBMASTER_API_KEY, api: "https://ssl.bing.com/webmaster/api.svc/json" } }),
+    indexNowUrl: "https://api.indexnow.org/indexnow",
   };
 }
 
@@ -86,7 +112,7 @@ export function parseApps(json: string): AppConfig[] {
   const ids = new Set<string>();
   const keys = new Set<string>();
   return raw.map((entry: Partial<AppConfig> | null, i) => {
-    const { id, name, writeKey, origins = [] } = entry ?? {};
+    const { id, name, writeKey, origins = [], site = origins[0] } = entry ?? {};
     if (typeof id !== "string" || !/^[a-z0-9][a-z0-9.-]{0,63}$/.test(id)) {
       throw new Error(`LUPA_APPS[${i}].id must be lowercase letters, digits, dots or dashes`);
     }
@@ -96,9 +122,12 @@ export function parseApps(json: string): AppConfig[] {
     if (!Array.isArray(origins) || origins.some((o) => typeof o !== "string" || !URL.canParse(o) || new URL(o).origin !== o)) {
       throw new Error(`LUPA_APPS[${i}].origins must be origins such as "https://example.com"`);
     }
+    if (site !== undefined && (typeof site !== "string" || !/^https?:/.test(site) || !URL.canParse(site) || new URL(site).origin !== site)) {
+      throw new Error(`LUPA_APPS[${i}].site must be an address such as "https://example.com"`);
+    }
     if (ids.has(id) || keys.has(writeKey)) throw new Error(`LUPA_APPS[${i}] repeats an id or write key`);
     ids.add(id);
     keys.add(writeKey);
-    return { id, name: typeof name === "string" && name ? name : id, writeKey, origins };
+    return { id, name: typeof name === "string" && name ? name : id, writeKey, origins, ...(site && { site }) };
   });
 }

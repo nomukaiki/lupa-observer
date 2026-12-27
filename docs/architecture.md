@@ -18,6 +18,8 @@ One service does all of it, and one ClickHouse table holds the events. The servi
 | TypeScript on plain Node 22, no runtime dependencies | Same language as the web SDK; nothing to compile, patch or audit |
 | No Postgres yet: apps are a setting | A handful of our own apps does not need sign-up or an admin screen |
 | No queue in front of ClickHouse | A request is acknowledged only once ClickHouse has written it; until then the SDKs keep the events and send again |
+| Search numbers are asked of Google and Bing when someone looks, and not stored | Google keeps 16 months itself. Storing them needs a schedule and a table, for nothing the dashboard shows |
+| Search Console sees Lupa as its own service account | No key and no sign-in to renew. A site's owner adds or removes that address in Search Console |
 | The owner adds the pictures of screens in the dashboard; the SDKs never take any | A capture of a real screen can hold personal data, and would change what apps must declare |
 | Pictures live in ClickHouse, in a small table of their own | A few hundred KB per screen does not need a bucket, and the disk snapshots cover them |
 | Google sign-in with a list of addresses in the settings; a shared password only where Google is not set up | No accounts or passwords to keep. The list is checked on every request, so taking someone off it signs them out |
@@ -53,6 +55,19 @@ One service does all of it, and one ClickHouse table holds the events. The servi
 - **Wrong device clocks** are corrected with `sent_at` when they are more than 5 minutes off.
 - **People.** Once an anonymous id is seen with a user id, all its events count as that user, including those from before signing in.
 - **Tenants.** `workspace_id` comes first in the sorting key and is in every query. There is one workspace today.
+
+## Search
+
+For an app with a `site`, the Search view has two halves.
+
+**The check** needs no account. Lupa reads the site as a crawler does: robots.txt by the rules of RFC 9309, the sitemaps, and up to 25 pages. It says which of the well-known crawlers get in (`crawlers.ts`), and what keeps pages out of search. It fetches only from the site's own host, so a sitemap or redirect cannot point it at the network it runs in. What it cannot see:
+
+- a firewall that turns crawlers away, unless it also turns Lupa away. Pretending to be Googlebot would prove nothing, since firewalls check who is asking;
+- text that only appears once scripts have run.
+
+**The numbers** come from the Search Console and Bing Webmaster APIs, and are held in memory for 10 minutes. Google names only some of the searches, so the listed ones add up to less than the total. Bing gives searches and pages by the week.
+
+**What Lupa can change:** it sends sitemaps to Google and Bing, and announces pages through [IndexNow](https://www.indexnow.org), which needs a small key file on the site and does not reach Google. Google takes single pages through an API only for job adverts and live streams. No API sets a site's place in the results.
 
 ## Screens
 

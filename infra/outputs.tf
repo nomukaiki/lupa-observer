@@ -14,6 +14,11 @@ output "dashboard_password" {
   sensitive   = true
 }
 
+output "service_account" {
+  description = "Who Lupa is to Google: add this address to a site in Search Console."
+  value       = google_service_account.run.email
+}
+
 output "image_repository" {
   value = "${google_artifact_registry_repository.images.registry_uri}/service"
 }

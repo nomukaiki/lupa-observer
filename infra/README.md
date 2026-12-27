@@ -12,7 +12,7 @@ SDKs, browser ──HTTPS──▶ Cloud Run  lupa ──private network──�
 | Disk `lupa-clickhouse-data` | 20 GB, a snapshot at 03:00 UTC kept 14 days. Terraform refuses to delete it |
 | Network `lupa` | The machine accepts port 8123 from Cloud Run only, and SSH through IAP |
 | Artifact Registry | `lupa` for our images; `lupa-docker-hub` fetches ClickHouse, as the machine cannot reach the internet |
-| Secret Manager | ClickHouse password, dashboard password and session key, all generated, and the Google client secret |
+| Secret Manager | ClickHouse password, dashboard password and session key, all generated, and the Google client secret and Bing key if you use them |
 
 **Cost:** about $30 a month, nearly all of it the machine. That is an estimate: check it in the [pricing calculator](https://cloud.google.com/products/calculator), and set a budget alert.
 
@@ -68,6 +68,24 @@ Until this is set up, the dashboard asks for the generated password. Afterwards 
 4. Deploy. Google can take from 5 minutes to a few hours to accept a new redirect address.
 
 Addresses must be Gmail or Google Workspace. Taking one off the list and deploying signs that person out. To go back to the password, remove the three settings and deploy.
+
+## Search engines
+
+The Search view checks each app's website without any setup: `site` in `apps`, or else its first origin. For the searches and clicks:
+
+**Google**
+
+1. Set `search_console = true` and deploy. That turns the Search Console API on in the project.
+2. In [Search Console](https://search.google.com/search-console), add each site if it is not there yet. A Domain property covers http, https and www.
+3. For each site, open **Settings → Users and permissions → Add user**, and add the address from `terraform -chdir=infra output -raw service_account` with **Full** permission. Restricted is enough for the numbers, but not for sending sitemaps or looking pages up.
+
+There is no key to keep: Lupa signs in as its own service account.
+
+**Bing**
+
+1. Add the sites in [Bing Webmaster Tools](https://www.bing.com/webmasters). It can import them from Search Console.
+2. Create an API key there, under **Settings → API access**. It gives access to every site in that account.
+3. Set `bing_webmaster_api_key` and deploy.
 
 ## Your own domain
 

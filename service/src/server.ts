@@ -3,10 +3,12 @@ import type { IncomingMessage, RequestListener, ServerResponse } from "node:http
 import { PasswordCheck, Sessions } from "./auth.ts";
 import type { Store } from "./clickhouse.ts";
 import type { Config } from "./config.ts";
+import { SEARCH_RANGES, type SearchRange } from "./engines.ts";
 import { begin, CALLBACK_PATH, finish, forget } from "./google.ts";
 import { MAX_BODY_BYTES, MAX_EVENTS, toRows } from "./ingest.ts";
 import { isJpeg, LAYOUTS, MAX_PICTURE_BYTES, readPicture, savePicture } from "./pictures.ts";
 import { apps, live, overview, RANGES, screens, type Range } from "./queries.ts";
+import { Search, type Site } from "./search.ts";
 import { isBot } from "./useragent.ts";
 
 const PUBLIC = new URL("../public/", import.meta.url);
@@ -32,12 +34,14 @@ export function createHandler(config: Config, store: Store): RequestListener {
   const sessions = "google" in config.signIn
     ? new Sessions(config.sessionKey, `google ${config.signIn.google.clientId}`, (who) => google!.allowedEmails.includes(who))
     : new Sessions(config.sessionKey, `password ${config.signIn.password}`);
+  const search = new Search(config.search);
   const appsByKey = new Map(config.apps.map((app) => [app.writeKey, app]));
   const page = (file: string, type: string) => ({ body: readFileSync(new URL(file, PUBLIC)), type });
   const assets: Record<string, { body: Buffer; type: string }> = {
     "/login": page(google ? "login-google.html" : "login.html", "text/html; charset=utf-8"),
     "/dashboard.css": page("dashboard.css", "text/css; charset=utf-8"),
     "/dashboard.js": page("dashboard.js", "text/javascript; charset=utf-8"),
+    "/search.js": page("search.js", "text/javascript; charset=utf-8"),
     "/screens.js": page("screens.js", "text/javascript; charset=utf-8"),
     "/heat.js": page("heat.js", "text/javascript; charset=utf-8"),
     "/chart.js": page("chart.js", "text/javascript; charset=utf-8"),
@@ -183,11 +187,34 @@ export function createHandler(config: Config, store: Store): RequestListener {
     throw new HttpError(404, "Not found");
   }
 
+  async function searchApi(req: IncomingMessage, res: ServerResponse, url: URL): Promise<void> {
+    const app = config.apps.find((a) => a.id === url.searchParams.get("app"));
+    if (!app) throw new HttpError(404, "Unknown app");
+    if (!app.site) throw new HttpError(404, "This app has no website");
+    const site = app as Site;
+    // Sending is a POST, which another site cannot make with the visitor's SameSite cookie.
+    const what = `${req.method === "HEAD" ? "GET" : req.method} ${url.pathname}`;
+    if (what === "GET /api/search") {
+      const range = url.searchParams.get("range") ?? "30d";
+      if (!Object.hasOwn(SEARCH_RANGES, range)) throw new HttpError(400, "Unknown range");
+      return send(res, 200, await search.numbers(site, range as SearchRange));
+    }
+    if (what === "GET /api/search/check") return send(res, 200, await search.check(site, url.searchParams.has("fresh")));
+    if (what === "GET /api/search/index") return send(res, 200, await search.index(site));
+    if (what === "POST /api/search/sitemaps") return send(res, 200, await search.sendSitemaps(site));
+    if (what === "POST /api/search/announce") return send(res, 200, await search.announce(site));
+    throw new HttpError(404, "Not found");
+  }
+
   async function route(req: IncomingMessage, res: ServerResponse): Promise<void> {
     const url = new URL(req.url ?? "/", "http://lupa");
     const path = url.pathname;
     if (path === "/v1/events") return collect(req, res);
     if (path === "/login" && req.method === "POST") return login(req, res);
+    if (path.startsWith("/api/search")) {
+      if (!sessions.isSignedIn(req.headers.cookie)) throw new HttpError(401, "Sign in first");
+      return searchApi(req, res, url);
+    }
     const changesPicture = path === "/api/picture" && (req.method === "PUT" || req.method === "DELETE");
     if (req.method !== "GET" && req.method !== "HEAD" && !changesPicture) throw new HttpError(405, "Method not allowed");
 

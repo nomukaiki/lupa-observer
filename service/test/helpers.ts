@@ -21,6 +21,7 @@ export function testConfig(overrides: Partial<Config> = {}): Config {
     sessionKey: "test-session-key-test-session-key",
     countryHeader: "cf-ipcountry",
     webSdkPath: "/nonexistent",
+    search: { indexNowUrl: "http://127.0.0.1:9/" },
     ...overrides,
   };
 }

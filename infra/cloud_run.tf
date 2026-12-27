@@ -70,8 +70,14 @@ resource "google_cloud_run_v2_service" "lupa" {
           id       = id
           name     = app.name
           origins  = app.origins
+          site     = app.site != null ? app.site : try(app.origins[0], null)
           writeKey = random_id.write_key[id].hex
         }])
+      }
+
+      env {
+        name  = "LUPA_SEARCH_CONSOLE"
+        value = var.search_console ? "on" : "off"
       }
 
       dynamic "env" {
