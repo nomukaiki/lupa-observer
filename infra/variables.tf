@@ -10,10 +10,11 @@ variable "region" {
 }
 
 variable "apps" {
-  description = "Apps that send events, by id. origins limits a website's key to that website; leave it out for native apps. Each app gets its own write key: terraform output write_keys."
+  description = "Apps that send events, by id. origins limits a website's key to that website; leave it out for native apps. site is the website the Search view is about, if it is not the first origin. Each app gets its own write key: terraform output write_keys."
   type = map(object({
     name    = string
     origins = optional(list(string), [])
+    site    = optional(string)
   }))
 
   validation {
@@ -49,6 +50,19 @@ variable "allowed_emails" {
     condition     = (var.google_client_id == "") == (length(var.allowed_emails) == 0)
     error_message = "Set allowed_emails together with google_client_id."
   }
+}
+
+variable "search_console" {
+  description = "Read searches and clicks from Google Search Console (see README.md)."
+  type        = bool
+  default     = false
+}
+
+variable "bing_webmaster_api_key" {
+  description = "API key from Bing Webmaster Tools (see README.md). Empty leaves Bing out."
+  type        = string
+  default     = ""
+  sensitive   = true
 }
 
 variable "image_tag" {

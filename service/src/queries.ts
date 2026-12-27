@@ -56,6 +56,8 @@ export interface AppSummary {
   users: number;
   events: number;
   lastEventAt: number | null;
+  /** The website the Search view is about. */
+  site: string | null;
 }
 
 /** What each breakdown groups by, and which events it counts. */
@@ -201,7 +203,7 @@ export async function live(store: Store, filter: Pick<Filter, "workspace" | "app
 
 /** Every configured app, also those that have not sent anything yet. */
 export async function apps(store: Store, workspace: string, configured: AppConfig[]): Promise<AppSummary[]> {
-  const rows = await store.query<Omit<AppSummary, "name">>(
+  const rows = await store.query<Omit<AppSummary, "name" | "site">>(
     `WITH identities AS (
        SELECT app_id, anonymous_id, argMax(user_id, event_time) AS known_user
        FROM events WHERE workspace_id = {workspace:String} AND user_id != '' AND anonymous_id != ''
@@ -222,7 +224,7 @@ export async function apps(store: Store, workspace: string, configured: AppConfi
     { workspace },
   );
   const byId = new Map(rows.map((r) => [r.id, r]));
-  return configured.map(({ id, name }) => ({
+  return configured.map(({ id, name, site }) => ({
     id,
     activeNow: 0,
     users: 0,
@@ -230,5 +232,6 @@ export async function apps(store: Store, workspace: string, configured: AppConfi
     lastEventAt: null,
     ...byId.get(id),
     name,
+    site: site ?? null,
   }));
 }

@@ -1,4 +1,5 @@
 import { compact, el, lineChart } from "/chart.js";
+import { SEARCH_RANGES, searchView } from "/search.js";
 
 const RANGES = { "24h": "24 hours", "7d": "7 days", "30d": "30 days", "90d": "90 days" };
 const PLATFORMS = { web: "Web", ios: "iOS", macos: "macOS", watchos: "watchOS", tvos: "tvOS", visionos: "visionOS", android: "Android" };
@@ -38,13 +39,13 @@ async function start() {
   window.addEventListener("popstate", render);
   await render();
   setInterval(() => document.visibilityState === "visible" && refreshLive(), LIVE_MS);
-  setInterval(() => document.visibilityState === "visible" && render(), OVERVIEW_MS);
+  setInterval(() => document.visibilityState === "visible" && !view().tab && render(), OVERVIEW_MS);
 }
 
 function view() {
   const q = new URLSearchParams(location.search);
   const range = q.get("range");
-  return { app: q.get("app") ?? "", range: Object.hasOwn(RANGES, range ?? "") ? range : "7d", platform: q.get("platform") ?? "" };
+  return { app: q.get("app") ?? "", range: Object.hasOwn(RANGES, range ?? "") ? range : "7d", platform: q.get("platform") ?? "", tab: q.get("tab") === "search" ? "search" : "" };
 }
 
 function go(change) {
@@ -53,8 +54,8 @@ function go(change) {
   render();
 }
 
-async function get(path, params = {}) {
-  const response = await fetch(`${path}?${new URLSearchParams(params)}`);
+async function get(path, params = {}, method = "GET") {
+  const response = await fetch(`${path}?${new URLSearchParams(params)}`, { method });
   if (response.status === 401) {
     location.assign("/login");
     return new Promise(() => {}); // The page is on its way out.
@@ -66,7 +67,7 @@ async function get(path, params = {}) {
 let latest = 0;
 async function render() {
   const turn = ++latest;
-  const { app, range, platform } = view();
+  const { app, range, platform, tab } = view();
   main.classList.add("loading");
   try {
     const apps = await get("/api/apps");
@@ -74,6 +75,9 @@ async function render() {
     let content;
     if (!known) {
       content = home(apps);
+    } else if (tab && known.site) {
+      content = [filters(apps, []), ...(await searchView({ app, range: searchRange(range), get, when, ago, refresh: render }))];
+      if (turn === latest) freshness.textContent = "";
     } else {
       const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
       const [data, live] = await Promise.all([get("/api/overview", { app, range, platform, tz }), get("/api/live", { app, platform })]);
@@ -135,13 +139,20 @@ function home(apps) {
   ];
 }
 
+/** Search engines count in days, a few of them behind. */
+const searchRange = (range) => (Object.hasOwn(SEARCH_RANGES, range) ? range : "30d");
+
 function filters(apps, platforms) {
-  const { app, range, platform } = view();
+  const { app, platform, tab } = view();
+  const searching = Boolean(tab && apps.find((a) => a.id === app)?.site);
+  const range = searching ? searchRange(view().range) : view().range;
+  const segments = (label, entries, selected, prefix, change) => el("div", { class: "segments", role: "group", "aria-label": label },
+    ...entries.map(([id, text]) => el("button", { id: `${prefix}-${id || "usage"}`, type: "button", "aria-pressed": String(id === selected), onclick: () => go(change(id)) }, text)));
   const options = (entries, selected) => entries.map(([value, label]) => el("option", { value, selected: value === selected }, label));
   const row = el("div", { class: "filters" },
     el("select", { id: "app", "aria-label": "App", onchange: (e) => go({ app: e.target.value, platform: "" }) }, ...options(apps.map((a) => [a.id, a.name]), app)),
-    el("div", { class: "segments", role: "group", "aria-label": "Period" },
-      ...Object.entries(RANGES).map(([id, label]) => el("button", { id: `range-${id}`, type: "button", "aria-pressed": String(id === range), onclick: () => go({ range: id }) }, label))));
+    ...(apps.find((a) => a.id === app)?.site ? [segments("View", [["", "Usage"], ["search", "Search"]], searching ? "search" : "", "tab", (id) => ({ tab: id }))] : []),
+    segments("Period", Object.entries(searching ? SEARCH_RANGES : RANGES), range, "range", (id) => ({ range: id })));
   if (platforms.length > 1) {
     row.append(el("select", { id: "platform", "aria-label": "Platform", onchange: (e) => go({ platform: e.target.value }) },
       ...options([["", "All platforms"], ...platforms.map((p) => [p, PLATFORMS[p] ?? p])], platform)));

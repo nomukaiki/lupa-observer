@@ -6,7 +6,11 @@ region     = "europe-west1"
 # google_client_secret = "…"
 # allowed_emails       = ["you@example.com"]
 
+# Numbers from search engines (see README.md).
+# search_console         = true
+# bing_webmaster_api_key = "…"
+
 apps = {
   "example.com" = { name = "example.com", origins = ["https://example.com", "https://www.example.com"] }
-  "my-app"      = { name = "My App" }
+  "my-app"      = { name = "My App", site = "https://my-app.example" }
 }

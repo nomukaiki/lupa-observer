@@ -11,6 +11,7 @@
   --action: #2370cd;
   --good: #006c10;
   --bad: #b92526;
+  --warn: #8a5300;
 }
 @media (prefers-color-scheme: dark) {
   :root {
@@ -25,6 +26,7 @@
     --series: #338ced;
     --good: #53c556;
     --bad: #f07b7c;
+    --warn: #e0a04a;
   }
 }
 
@@ -124,3 +126,32 @@ pre { white-space: pre-wrap; overflow-wrap: anywhere; padding: 12px; background:
   .login .google { background: #131314; border-color: #8e918f; color: #e3e3e3; }
 }
 .login button { background: var(--action); border-color: var(--action); color: #fff; font-weight: 600; }
+
+.heading { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; margin: 28px 0 12px; }
+.filters + .heading { margin-top: 8px; }
+.heading h2 { font-size: 17px; }
+.heading button { margin-left: auto; }
+.findings { list-style: none; margin: 0; padding: 0; }
+.findings li { display: flex; gap: 14px; padding: 12px 0; }
+.findings li:first-child { padding-top: 0; }
+.findings li:last-child { padding-bottom: 0; }
+.findings li + li { border-top: 1px solid var(--grid); }
+.findings p, .clear { margin: 2px 0 0; max-width: 75ch; }
+.where { overflow-wrap: anywhere; }
+.level { flex: 0 0 64px; font-weight: 600; color: var(--ink-2); }
+.level.problem, .access.no { color: var(--bad); }
+.level.warning, .access.some { color: var(--warn); }
+.access { font-weight: 600; white-space: nowrap; }
+.access.yes { color: var(--good); }
+.lists h2 + p { margin: 2px 0 0; }
+.actions, .setup, .pages { margin-top: 12px; }
+.actions p { margin: 8px 0; max-width: 75ch; }
+.actions button { margin-right: 8px; }
+.actions code { overflow-wrap: anywhere; }
+.outcome:empty { display: none; }
+.pages h2 + p { margin: 2px 0 0; }
+.pages table { min-width: 640px; }
+.pages td { vertical-align: top; overflow-wrap: anywhere; }
+.pages td:first-child { width: 24%; }
+.pages td:nth-child(3) { width: 26%; }
+.setup ul { margin: 8px 0 0; padding-left: 18px; }

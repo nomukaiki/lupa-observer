@@ -4,11 +4,19 @@ locals {
   google = var.google_client_id != ""
   # The dashboard password stays generated, so it is there again if Google sign-in is taken out.
   generated = toset(["clickhouse-password", "dashboard-password", "session-key"])
-  secrets   = setunion(local.generated, local.google ? ["google-client-secret"] : [])
+  secrets = setunion(
+    local.generated,
+    local.google ? ["google-client-secret"] : [],
+    nonsensitive(var.bing_webmaster_api_key != "") ? ["bing-webmaster-api-key"] : [],
+  )
+  given = {
+    google-client-secret   = var.google_client_secret
+    bing-webmaster-api-key = var.bing_webmaster_api_key
+  }
 }
 
 resource "google_project_service" "apis" {
-  for_each = toset([
+  for_each = setunion(var.search_console ? ["searchconsole.googleapis.com"] : [], [
     "artifactregistry.googleapis.com",
     "cloudbuild.googleapis.com",
     "cloudresourcemanager.googleapis.com",
@@ -92,7 +100,7 @@ resource "google_artifact_registry_repository_iam_member" "build_push" {
 
 # --- Secrets ----------------------------------------------------------------
 
-# Generated here, except the Google client secret. Replacing dashboard-password or session-key signs everyone out.
+# Generated here, except those given in terraform.tfvars. Replacing dashboard-password or session-key signs everyone out.
 resource "random_password" "secret" {
   for_each = local.generated
   length   = each.key == "dashboard-password" ? 24 : 48
@@ -111,7 +119,7 @@ resource "google_secret_manager_secret" "secret" {
 resource "google_secret_manager_secret_version" "secret" {
   for_each    = local.secrets
   secret      = google_secret_manager_secret.secret[each.key].id
-  secret_data = each.key == "google-client-secret" ? var.google_client_secret : random_password.secret[each.key].result
+  secret_data = contains(local.generated, each.key) ? random_password.secret[each.key].result : local.given[each.key]
 }
 
 # Write keys end up inside pages and apps, so they are not secrets.
