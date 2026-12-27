@@ -2,11 +2,13 @@
 // on a computer, to add to the dashboard with "Add several screenshots":
 //   npm run capture -w service -- https://example.com [/about /pricing …]
 // Without paths it takes the start page and the pages it links to.
-import { mkdir } from "node:fs/promises";
+import { mkdir, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { chromium, devices, type Page } from "playwright";
 
 const MAX_PAGES = 12;
+/** The dashboard shrinks taller pictures to this, and past 16,384 pixels Chromium repeats the top of the page. */
+const MAX_HEIGHT = 10_000;
 const LAYOUTS = {
   phone: devices["iPhone 15"]!,
   desktop: { ...devices["Desktop Chrome"]!, viewport: { width: 1280, height: 800 } },
@@ -40,7 +42,7 @@ for (const [layout, { defaultBrowserType: _, ...device }] of Object.entries(LAYO
     }
     await settle(page);
     const file = join(directory, `${encodeURIComponent(new URL(page.url()).pathname)}.${layout}.jpg`);
-    await page.screenshot({ path: file, type: "jpeg", quality: 85, fullPage: true });
+    await writeFile(file, await picture(page));
     console.log(file);
   }
   await context.close();
@@ -60,6 +62,24 @@ async function settle(page: Page): Promise<void> {
     await page.mouse.wheel(0, 800);
     await page.waitForTimeout(100);
   }
-  await page.evaluate("scrollTo(0, 0)");
+  // Instantly, even on a site that scrolls smoothly, or a sticky header is caught halfway.
+  await page.evaluate("scrollTo({ top: 0, behavior: 'instant' })");
+  await page.waitForFunction("scrollY === 0");
   await page.waitForTimeout(500);
+}
+
+/** The whole page, less sharp when it would be taller than MAX_HEIGHT. */
+async function picture(page: Page): Promise<Buffer> {
+  const { width, height, ratio } = await page.evaluate<{ width: number; height: number; ratio: number }>(
+    "({ width: innerWidth, height: document.documentElement.scrollHeight, ratio: devicePixelRatio })",
+  );
+  if (height * ratio <= MAX_HEIGHT) return page.screenshot({ type: "jpeg", quality: 85, fullPage: true });
+  const client = await page.context().newCDPSession(page);
+  const { data } = await client.send("Page.captureScreenshot", {
+    format: "jpeg",
+    quality: 85,
+    captureBeyondViewport: true,
+    clip: { x: 0, y: 0, width, height, scale: MAX_HEIGHT / height },
+  });
+  return Buffer.from(data, "base64");
 }
