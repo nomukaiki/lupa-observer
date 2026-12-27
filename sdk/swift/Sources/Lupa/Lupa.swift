@@ -18,7 +18,9 @@ public enum Lupa {
     ///   - writeKey: Says which app the events belong to. Not a secret.
     ///   - endpoint: Where Lupa runs.
     ///   - requiresConsent: Store and send nothing until ``optIn()`` is called.
-    public static func start(writeKey: String, endpoint: URL, requiresConsent: Bool = false) {
+    ///   - recordsTaps: Record where on a screen people tap, for the heatmaps. Never what is
+    ///     there or who tapped. Works on iPhone and iPad, on screens that have a name.
+    public static func start(writeKey: String, endpoint: URL, requiresConsent: Bool = false, recordsTaps: Bool = false) {
         let engine: Engine? = current.withLock { current -> Engine? in
             guard current == nil else { return nil }
             let engine = Engine(
@@ -35,6 +37,9 @@ public enum Lupa {
         guard let engine else { return }
         engine.start()
         Lifecycle.observe(engine)
+        #if os(iOS)
+        if recordsTaps { Task { @MainActor in Taps.observe(engine) } }
+        #endif
     }
 
     /// Records something a person did, such as `"trip_added"`.
@@ -47,8 +52,11 @@ public enum Lupa {
 
     /// Records that a screen was shown. In SwiftUI, use `.lupaScreen("Trips")`.
     public static func screen(_ name: String, _ properties: [String: any LupaValue] = [:]) {
-        engine?.add(type: .screen, name: "screen_view", page: name, properties: properties)
+        engine?.screen(name, properties: properties)
     }
+
+    static func appeared(_ name: String, id: UUID) { engine?.screen(name, id: id) }
+    static func disappeared(id: UUID) { engine?.screenClosed(id: id) }
 
     /// Ties this device to a signed-in person, so that their iPhone, Watch, Mac
     /// and web use count as one. Give an internal id, never an email address or a name.

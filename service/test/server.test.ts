@@ -9,7 +9,7 @@ function memoryStore(): Store & { rows: EventRow[] } {
   const rows: EventRow[] = [];
   return {
     rows,
-    insert: async (_table, added) => void rows.push(...(added as EventRow[])),
+    insert: async (table, added) => void (table === "events" && rows.push(...(added as EventRow[]))),
     query: async () => [],
   };
 }
@@ -115,9 +115,10 @@ test("pictures need a sign-in, a known app and a JPEG", async (t) => {
   const put = async (url: string, body: string | Uint8Array) => (await fetch(url, { method: "PUT", body, headers })).status;
   assert.equal(await put(address, jpeg), 200);
   assert.equal(await put(address, "<svg onload='alert(1)'/>"), 415);
-  assert.equal(await put(address, new Uint8Array(1024 * 1024 + 1)), 413);
+  assert.equal(await put(address, new Uint8Array(2 * 1024 * 1024 + 1)), 413);
   assert.equal(await put(address.replace("app=ios", "app=other"), jpeg), 404);
   assert.equal(await put(`${base}/api/picture?app=ios&platform=ios`, jpeg), 400);
+  assert.equal(await put(`${address}&layout=fridge`, jpeg), 400);
   assert.equal((await fetch(address, { headers })).status, 404);
   assert.equal(await put(`${base}/api/overview?app=ios`, jpeg), 405);
 });

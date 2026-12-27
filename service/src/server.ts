@@ -5,7 +5,7 @@ import type { Store } from "./clickhouse.ts";
 import type { Config } from "./config.ts";
 import { begin, CALLBACK_PATH, finish, forget } from "./google.ts";
 import { MAX_BODY_BYTES, MAX_EVENTS, toRows } from "./ingest.ts";
-import { isJpeg, MAX_PICTURE_BYTES, readPicture, savePicture } from "./pictures.ts";
+import { isJpeg, LAYOUTS, MAX_PICTURE_BYTES, readPicture, savePicture } from "./pictures.ts";
 import { apps, live, overview, RANGES, screens, type Range } from "./queries.ts";
 import { isBot } from "./useragent.ts";
 
@@ -39,6 +39,7 @@ export function createHandler(config: Config, store: Store): RequestListener {
     "/dashboard.css": page("dashboard.css", "text/css; charset=utf-8"),
     "/dashboard.js": page("dashboard.js", "text/javascript; charset=utf-8"),
     "/screens.js": page("screens.js", "text/javascript; charset=utf-8"),
+    "/heat.js": page("heat.js", "text/javascript; charset=utf-8"),
     "/chart.js": page("chart.js", "text/javascript; charset=utf-8"),
     "/icon.svg": page("icon.svg", "image/svg+xml"),
     "/google.svg": page("google.svg", "image/svg+xml"),
@@ -89,7 +90,7 @@ export function createHandler(config: Config, store: Store): RequestListener {
       send(res, 202, { accepted: 0, rejected: body.events.length });
       return;
     }
-    const { rows, rejected } = toRows(body, {
+    const { rows, taps, rejected } = toRows(body, {
       workspace: config.workspace,
       app,
       receivedAt: new Date(),
@@ -97,12 +98,12 @@ export function createHandler(config: Config, store: Store): RequestListener {
       country: country(req.headers[config.countryHeader]),
     });
     try {
-      await store.insert("events", rows);
+      await Promise.all([store.insert("events", rows), store.insert("taps", taps)]);
     } catch (error) {
       console.error("Storing events failed:", error);
       throw new HttpError(503, "Not stored, send again");
     }
-    send(res, 202, { accepted: rows.length, rejected });
+    send(res, 202, { accepted: rows.length + taps.length, rejected });
   }
 
   async function login(req: IncomingMessage, res: ServerResponse): Promise<void> {
@@ -135,8 +136,11 @@ export function createHandler(config: Config, store: Store): RequestListener {
 
   async function picture(req: IncomingMessage, res: ServerResponse, url: URL, app: string, platform: string): Promise<void> {
     const page = url.searchParams.get("page") ?? "";
-    if (!page || page.length > 512 || !platform || platform.length > 32) throw new HttpError(400, "Say which page and platform");
-    const key = { workspace: config.workspace, app, platform, page };
+    const layout = url.searchParams.get("layout") ?? "";
+    if (!page || page.length > 512 || !platform || platform.length > 32 || !LAYOUTS.has(layout)) {
+      throw new HttpError(400, "Say which page, platform and layout");
+    }
+    const key = { workspace: config.workspace, app, platform, layout, page };
     if (req.method === "PUT" || req.method === "DELETE") {
       const image = req.method === "PUT" ? await readBytes(req, MAX_PICTURE_BYTES) : Buffer.alloc(0);
       if (req.method === "PUT" && !isJpeg(image)) throw new HttpError(415, "The picture must be a JPEG");

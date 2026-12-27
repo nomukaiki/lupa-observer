@@ -35,6 +35,8 @@ final class Engine: @unchecked Sendable {
     private var failures = 0
     private var timer: DispatchWorkItem?
     private var whenIdle: [@Sendable () -> Void] = []
+    /// The screens showing now, the front one last. One recorded by name alone has no id.
+    private var screens: [(id: UUID?, name: String)] = []
 
     init(
         writeKey: String,
@@ -71,6 +73,29 @@ final class Engine: @unchecked Sendable {
     func add(type: Event.Kind, name: String, page: String? = nil, properties: [String: any LupaValue] = [:]) {
         let time = now()
         queue.async { [self] in append(type: type, name: name, page: page, properties: properties, time: time) }
+    }
+
+    /// Records a screen view and makes it the one that taps and events belong to.
+    func screen(_ name: String, id: UUID? = nil, properties: [String: any LupaValue] = [:]) {
+        let time = now()
+        queue.async { [self] in
+            screens.removeAll { $0.id == id }
+            screens.append((id, name))
+            append(type: .screen, name: "screen_view", page: name, properties: properties, time: time)
+        }
+    }
+
+    func screenClosed(id: UUID) {
+        queue.async { [self] in screens.removeAll { $0.id == id } }
+    }
+
+    /// Where on the front screen, from 0 to 1.
+    func tap(x: Double, y: Double) {
+        let time = now()
+        queue.async { [self] in
+            guard isEnabled, let page = screens.last?.name, (0...1).contains(x), (0...1).contains(y) else { return }
+            enqueue(Tap(id: UUID().uuidString.lowercased(), timestamp: Self.timestamp(time), page: page, x: x, y: y))
+        }
     }
 
     func identify(_ userID: String) {
@@ -129,9 +154,13 @@ final class Engine: @unchecked Sendable {
             anonymousID: anonymousID(),
             userID: defaults.string(forKey: Key.userID),
             sessionID: sessionID(at: time),
-            page: page,
+            page: page ?? screens.last?.name,
             properties: properties.mapValues(AnyValue.init)
         )
+        enqueue(event)
+    }
+
+    private func enqueue(_ event: some Encodable) {
         guard let data = try? Self.encoder.encode(event) else { return }
         pending.append(data)
         if pending.count > Self.maxPending, inFlight == 0 {

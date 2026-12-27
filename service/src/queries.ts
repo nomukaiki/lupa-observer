@@ -59,15 +59,20 @@ export interface AppSummary {
   lastEventAt: number | null;
 }
 
-/** One screen or page on one platform, and what people do while it is showing. */
+/** One screen or page as one kind of device shows it, and what people do while it is showing. */
 export interface Screen {
   page: string;
   platform: string;
+  /** "phone", "tablet" or "desktop"; empty where the platform has one shape only. */
+  layout: string;
   users: number;
   views: number;
   actions: Row[];
   /** When its picture was stored; null without one. */
   picture: number | null;
+  clicks: number;
+  /** Where the clicks were: [x, y, how many], x in HEAT_COLUMNS and y in HEAT_ROWS parts. */
+  heat: [number, number, number][];
 }
 
 /** What each breakdown groups by, and which events it counts. */
@@ -86,6 +91,16 @@ export type Dimension = keyof typeof DIMENSIONS;
 const TOP = 10;
 const TOP_SCREENS = 12;
 const TOP_ACTIONS = 3;
+/** Fine enough for a button, also on a page many times taller than it is wide. dashboard's heat.js has the same. */
+const HEAT_COLUMNS = 200;
+const HEAT_ROWS = 2000;
+const HEAT_SPOTS = 1000;
+
+/** The same as layoutOf in ingest.ts. */
+const LAYOUT = `multiIf(
+  platform = 'web', multiIf(device = 'Phone', 'phone', device = 'Tablet', 'tablet', 'desktop'),
+  platform = 'ios', if(startsWith(device, 'iPad'), 'tablet', 'phone'),
+  '')`;
 
 /**
  * Events with a `person`: the user id where the app gave one, also for what the
@@ -187,6 +202,8 @@ export async function overview(store: Store, filter: Filter): Promise<Overview> 
   };
 }
 
+type Place = Pick<Screen, "page" | "platform" | "layout">;
+
 /** The most used screens, each with its most used actions and its picture. */
 export async function screens(store: Store, filter: Filter): Promise<Screen[]> {
   const params: Params = {
@@ -199,34 +216,48 @@ export async function screens(store: Store, filter: Filter): Promise<Screen[]> {
   const { since } = period(filter.range);
   const top = `
     top AS (
-      SELECT page, platform, uniqExact(person) AS users, count() AS views
+      SELECT page, platform, ${LAYOUT} AS layout, uniqExact(person) AS users, count() AS views
       FROM e WHERE event_time >= ${since} AND event_type IN ('page', 'screen') AND page != ''
-      GROUP BY page, platform ORDER BY users DESC, views DESC, page, platform LIMIT ${TOP_SCREENS}
+      GROUP BY page, platform, layout ORDER BY users DESC, views DESC, page, platform, layout LIMIT ${TOP_SCREENS}
     )`;
-  const [found, actions, pictures] = await Promise.all([
-    store.query<Omit<Screen, "actions" | "picture">>(`WITH ${PEOPLE}, ${top} SELECT * FROM top ORDER BY users DESC, views DESC, page, platform`, params),
-    // The Swift SDK does not say on which screen something was done, so that is
-    // the last one shown before it in the same session. It sends app_open by itself.
-    store.query<Row & { page: string; platform: string }>(
+  const [found, actions, spots, pictures] = await Promise.all([
+    store.query<Pick<Screen, "page" | "platform" | "layout" | "users" | "views">>(`WITH ${PEOPLE}, ${top} SELECT * FROM top ORDER BY users DESC, views DESC, page, platform, layout`, params),
+    // Where an app does not say on which screen something was done, that is the
+    // last one shown before it in the same session. The Swift SDK sends app_open by itself.
+    store.query<Row & Place>(
       `WITH ${PEOPLE}, ${top},
        placed AS (
-         SELECT platform, person, event_type, event_name,
+         SELECT platform, ${LAYOUT} AS layout, person, event_type, event_name,
                 if(page != '', page, anyLastIf(page, event_type IN ('page', 'screen')) OVER (
                   PARTITION BY platform, anonymous_id, session_id ORDER BY event_time
                   ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW)) AS shown
          FROM e WHERE event_time >= ${since}
        )
-       SELECT shown AS page, platform, event_name AS name, uniqExact(person) AS users, count() AS events
-       FROM placed WHERE event_type = 'track' AND event_name != 'app_open' AND (shown, platform) IN (SELECT page, platform FROM top)
-       GROUP BY shown, platform, name ORDER BY users DESC, events DESC, name
-       LIMIT ${TOP_ACTIONS} BY shown, platform`,
+       SELECT shown AS page, platform, layout, event_name AS name, uniqExact(person) AS users, count() AS events
+       FROM placed WHERE event_type = 'track' AND event_name != 'app_open' AND (shown, platform, layout) IN (SELECT page, platform, layout FROM top)
+       GROUP BY shown, platform, layout, name ORDER BY users DESC, events DESC, name
+       LIMIT ${TOP_ACTIONS} BY shown, platform, layout`,
+      params,
+    ),
+    store.query<Place & { cx: number; cy: number; n: number; total: number }>(
+      `WITH ${PEOPLE}, ${top}
+       SELECT page, platform, layout,
+              least(toUInt16(x * ${HEAT_COLUMNS}), ${HEAT_COLUMNS - 1}) AS cx, least(toUInt16(y * ${HEAT_ROWS}), ${HEAT_ROWS - 1}) AS cy,
+              count() AS n, sum(count()) OVER (PARTITION BY page, platform, layout) AS total
+       FROM taps FINAL
+       WHERE workspace_id = {workspace:String} AND app_id = {app:String} AND hour >= ${since}
+         AND (page, platform, layout) IN (SELECT page, platform, layout FROM top)
+       GROUP BY page, platform, layout, cx, cy
+       ORDER BY n DESC, cy, cx LIMIT ${HEAT_SPOTS} BY page, platform, layout`,
       params,
     ),
     listPictures(store, filter.workspace, filter.app),
   ]);
-  const same = (a: { page: string; platform: string }) => (b: { page: string; platform: string }) => a.page === b.page && a.platform === b.platform;
+  const same = (a: Place) => (b: Place) => a.page === b.page && a.platform === b.platform && a.layout === b.layout;
   return found.map((screen) => ({
     ...screen,
+    clicks: spots.find(same(screen))?.total ?? 0,
+    heat: spots.filter(same(screen)).map(({ cx, cy, n }) => [cx, cy, n]),
     actions: actions.filter(same(screen)).map(({ name, users, events }) => ({ name, users, events })),
     picture: pictures.find(same(screen))?.version ?? null,
   }));

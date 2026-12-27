@@ -56,9 +56,17 @@ One service does all of it, and one ClickHouse table holds the events. The servi
 
 ## Screens
 
-The dashboard shows each screen or page with its picture, its numbers and what people do on it. A picture belongs to an app, a platform and the name sent as `page`, so it goes missing when a screen is renamed. The browser shrinks it to a JPEG of at most 1,600 pixels before sending it.
+The dashboard shows each screen or page with its picture, its numbers and what people do on it. A picture belongs to an app, a platform, a layout (phone, tablet or desktop, on the web and iOS) and the name sent as `page`, so it goes missing when a screen is renamed. The browser shrinks it to a JPEG before sending it.
 
-A `track` event without a `page`, as the Swift SDK sends them, counts for the last screen shown before it in the same session.
+A `track` event without a `page` counts for the last screen shown before it in the same session.
+
+### Clicks
+
+With `data-clicks` or `recordsTaps`, the SDKs also send `{ "id", "type": "tap", "timestamp", "page", "x", "y" }`, where `x` and `y` are parts of the page's width and height. The dashboard draws them over the picture.
+
+- **Off unless asked for**, because it is one more thing for an app's privacy policy to mention.
+- **No person, session or minute.** Taps have a table of their own, `taps`, with only the hour. In order, the taps on a number pad would spell out a PIN. They are deleted after 100 days.
+- **As exact as the layouts are alike.** Parts of the page fit any size of phone well. On a computer, a page with a centred column spreads a click a little across window widths, and a page that grows moves the older clicks.
 
 ## Privacy
 

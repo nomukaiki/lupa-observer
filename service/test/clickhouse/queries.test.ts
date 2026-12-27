@@ -92,20 +92,28 @@ test("a screen has its numbers, what was done on it, and its picture", async (t)
   await post(base, batch([show("Trips", 45)], { context: { platform: "watchos" } }));
   await post(base, batch([event({ name: "clicked", page: "Trips", timestamp: at(5), session_id: "other" })]));
 
+  const tap = (x: number, y: number, page = "Trips") => ({ id: crypto.randomUUID(), type: "tap", page, x, y, timestamp: at(5) });
+  const taps = batch([tap(0.5, 0.5), tap(0.501, 0.5), tap(1, 0), tap(0.1, 0.1, "Never seen")]);
+  await post(base, taps);
+  await post(base, taps); // Sent twice, counted once.
+  // A tablet has a picture and a heatmap of its own.
+  await post(base, batch([tap(0.9, 0.9)], { context: { platform: "ios", device: "iPad14,1" } }));
+
   const headers = { Cookie: await signIn(base) };
-  const address = `${base}/api/picture?${new URLSearchParams({ app: "ios", platform: "ios", page: "Trips" })}`;
+  const address = `${base}/api/picture?${new URLSearchParams({ app: "ios", platform: "ios", layout: "phone", page: "Trips" })}`;
   const jpeg = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x80]);
   assert.equal((await fetch(address, { method: "PUT", body: jpeg, headers })).status, 200);
 
   const [trips, ...rest] = await screens(db, mine);
   assert.deepEqual({ ...trips, picture: null }, {
-    page: "Trips", platform: "ios", users: 1, views: 2, picture: null,
+    page: "Trips", platform: "ios", layout: "phone", users: 1, views: 2, picture: null,
+    clicks: 3, heat: [[100, 1000, 2], [199, 0, 1]],
     actions: [{ name: "clicked", users: 1, events: 1 }, { name: "trip_added", users: 1, events: 1 }],
   });
   assert.ok(trips!.picture! > Date.now() - 60_000);
   assert.deepEqual(rest, [
-    { page: "Settings", platform: "ios", users: 1, views: 1, actions: [{ name: "theme_changed", users: 1, events: 1 }], picture: null },
-    { page: "Trips", platform: "watchos", users: 1, views: 1, actions: [], picture: null },
+    { page: "Settings", platform: "ios", layout: "phone", clicks: 0, heat: [], users: 1, views: 1, actions: [{ name: "theme_changed", users: 1, events: 1 }], picture: null },
+    { page: "Trips", platform: "watchos", layout: "", clicks: 0, heat: [], users: 1, views: 1, actions: [], picture: null },
   ]);
 
   const stored = await fetch(address, { headers });

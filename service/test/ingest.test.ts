@@ -63,3 +63,14 @@ test("browser details come from the user agent on the web and from the SDK in an
   const app = one(e, { context: { platform: "ios", os: "iOS", device: "iPhone17,1" } }).rows[0]!;
   assert.deepEqual([app.browser, app.os, app.device], ["", "iOS", "iPhone17,1"]);
 });
+
+test("a tap keeps the place and loses the person and the minute", () => {
+  const tap = { id: "tap-1", type: "tap", page: "Trips", x: 0.25, y: 1, timestamp: "2026-12-23T11:58:30Z", anonymous_id: "someone", session_id: "s" };
+  const { rows, taps, rejected } = one(tap, { context: { platform: "ios", device: "iPad14,1" } });
+  assert.deepEqual([rows.length, rejected], [0, 0]);
+  assert.deepEqual(taps, [{
+    workspace_id: "test", app_id: "ios", platform: "ios", layout: "tablet", page: "Trips", hour: "2026-12-23 11:00:00", x: 0.25, y: 1, event_id: "tap-1",
+  }]);
+  for (const bad of [{ x: -0.1 }, { y: 1.1 }, { x: "0.5" }, { page: "" }, { timestamp: "then" }]) assert.equal(one({ ...tap, ...bad }).rejected, 1);
+  assert.equal(one(tap, { context: { platform: "web" } }).taps[0]!.layout, "desktop");
+});
