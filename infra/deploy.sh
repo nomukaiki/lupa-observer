@@ -33,7 +33,7 @@ build() { # image folder
     --project "${project}" \
     --region "${region}" \
     --config cloudbuild.yaml \
-    --substitutions "_IMAGE=$1" \
+    --substitutions "_IMAGE=$1,_COMMIT=${tag}" \
     --service-account "$(terraform output -raw build_service_account)"
 }
 

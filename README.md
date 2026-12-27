@@ -45,6 +45,16 @@ swift test                           # on a Mac, or in the swift:6.2 Docker imag
 
 The browser tests need Playwright's Chromium once: `npx playwright install chromium-headless-shell`.
 
+## Versions
+
+Lupa has one [semantic version](https://semver.org), in the root `package.json`. The dashboard shows it at the bottom with the commit it was built from, and `/health` answers with both. Raise it in every pull request that changes what runs; a check asks for it. `npm version minor --no-git-tag-version` does it, or `patch`:
+
+- **patch** (0.2.0 → 0.2.1): a fix;
+- **minor** (0.2.1 → 0.3.0): something new;
+- **major**: something that worked stops working, such as a setting, the collector's API or an SDK call. Before 1.0.0 that is a minor.
+
+Once a new version is live, GitHub gets a tag and a [release](https://github.com/nomukaiki/lupa-observer/releases) for it. The SDKs also have a number of their own, sent with their events. Raise it when the SDK changes: in `package.json` and `src/version.ts` in `sdk/js/`, and in `Event.swift`.
+
 ## Add an app
 
 Apps are listed in the `LUPA_APPS` setting, as JSON:

@@ -11,6 +11,7 @@ import { isJpeg, LAYOUTS, MAX_PICTURE_BYTES, type PictureKey, readPicture, saveP
 import { apps, live, overview, RANGES, screens, type Range } from "./queries.ts";
 import { Search, type Site } from "./search.ts";
 import { isBot } from "./useragent.ts";
+import { COMMIT, VERSION } from "./version.ts";
 
 const PUBLIC = new URL("../public/", import.meta.url);
 const PAGE_HEADERS = {
@@ -52,6 +53,7 @@ export function createHandler(config: Config, store: Store): RequestListener {
     "/google.svg": page("google.svg", "image/svg+xml"),
   };
   const index = page("index.html", "text/html; charset=utf-8");
+  index.body = Buffer.from(index.body.toString().replace("{{version}}", VERSION).replace("{{commit}}", COMMIT));
   let webSdk: Buffer | undefined;
   try {
     webSdk = readFileSync(config.webSdkPath);
@@ -248,7 +250,7 @@ export function createHandler(config: Config, store: Store): RequestListener {
     if (req.method !== "GET" && req.method !== "HEAD" && !changesPicture) throw new HttpError(405, "Method not allowed");
 
     // Not /healthz: Cloud Run reserves some paths ending in "z" and answers them itself.
-    if (path === "/health") return send(res, 200, { ok: true });
+    if (path === "/health") return send(res, 200, { ok: true, version: VERSION, commit: COMMIT });
     if (path === "/lupa.js" && webSdk) {
       res.writeHead(200, {
         "Content-Type": "text/javascript; charset=utf-8",
