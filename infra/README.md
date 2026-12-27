@@ -49,6 +49,26 @@ terraform -chdir=infra output -raw dashboard_password
 terraform -chdir=infra output write_keys
 ```
 
+### From GitHub
+
+Once set up, every merge to `main` goes live by itself after its checks pass. **Actions → CI → Run workflow** does the same by hand.
+
+It puts a new image on Cloud Run and nothing else. After a change in `infra/` or `terraform.tfvars`, run `infra/deploy.sh` as well; the job warns when a merge touched `infra/`. A version that does not start never gets visitors: the one before keeps running.
+
+1. Set `github_repository_id` in `terraform.tfvars` (`gh api repos/OWNER/REPO --jq .id`) and run `infra/deploy.sh`. No key is made: Google accepts only runs of that repository's `main` branch.
+2. Give the job its addresses, and turn it on:
+
+   ```bash
+   terraform -chdir=infra output -json github_secrets | jq -r 'to_entries[] | "\(.key)=\(.value)"' | gh secret set -f -
+   gh variable set DEPLOY --body true
+   ```
+
+They are not passwords. As secrets, GitHub keeps them out of the public logs. To stop deploying from GitHub: `gh variable set DEPLOY --body false`.
+
+To go back to an earlier version, revert its merge, or choose an older revision in the Cloud Run console.
+
+### Settings
+
 To add an app, add it to `apps` in `terraform.tfvars` and deploy.
 
 ## Sign in with Google

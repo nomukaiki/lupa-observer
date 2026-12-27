@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # Builds the image with Cloud Build and rolls everything out with Terraform.
+# GitHub deploys merges to main by itself (see README.md); this is for changes to the infrastructure and its settings.
 # Run from anywhere: infra/deploy.sh   (extra arguments go to terraform apply)
 set -euo pipefail
 cd "$(dirname "$0")"

@@ -115,6 +115,11 @@ resource "google_cloud_run_v2_service" "lupa" {
     }
   }
 
+  # A deploy from GitHub leaves the name of its tool here.
+  lifecycle {
+    ignore_changes = [client, client_version]
+  }
+
   depends_on = [
     google_compute_instance.clickhouse,
     google_compute_firewall.clickhouse,

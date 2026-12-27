@@ -3,11 +3,13 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:
 permissions:
   contents: read
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  # On main a newer run waits, so that it never stops a deploy halfway.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   javascript:
@@ -57,3 +59,50 @@ jobs:
       - run: terraform fmt -check -diff
       - run: terraform init -backend=false
       - run: terraform validate
+
+  # Set up in infra/README.md, "From GitHub". Without the DEPLOY variable, as in a fork, it is skipped.
+  deploy:
+    name: Deploy to Cloud Run
+    needs: [javascript, image, terraform]
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && vars.DEPLOY == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: production
+    permissions:
+      contents: read
+      id-token: write # to sign in to Google without a key
+    env:
+      IMAGE: ${{ secrets.GCP_IMAGE }}
+      REGION: ${{ secrets.GCP_REGION }}
+      PROJECT: ${{ secrets.GCP_PROJECT }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Look for changes this job does not deploy
+        if: github.event_name == 'push'
+        env:
+          BEFORE: ${{ github.event.before }}
+        run: |
+          if ! git diff --quiet "$BEFORE" "$GITHUB_SHA" -- infra ':!infra/README.md'; then
+            echo "::warning::infra/ changed. This job deploys only the image: run infra/deploy.sh for the rest."
+          fi
+      - uses: google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77 # v3.1.0
+        with:
+          workload_identity_provider: ${{ secrets.GCP_IDENTITY_PROVIDER }}
+          service_account: ${{ secrets.GCP_SERVICE_ACCOUNT }}
+      - name: Build and push the image
+        run: |
+          tag="$(git rev-parse --short HEAD)"
+          gcloud auth configure-docker "${IMAGE%%/*}" --quiet
+          docker build -t "$IMAGE:$tag" .
+          docker push --quiet "$IMAGE:$tag"
+          echo "TAG=$tag" >> "$GITHUB_ENV"
+      - name: Deploy
+        # Waits until the new version answers its health check; if it never does, the old one keeps running.
+        run: gcloud run services update lupa --image "$IMAGE:$TAG" --region "$REGION" --project "$PROJECT" --quiet
+      - name: Check it is live
+        run: |
+          url="$(gcloud run services describe lupa --region "$REGION" --project "$PROJECT" --format 'value(status.url)')"
+          echo "::add-mask::$url"
+          curl --fail --silent --show-error --retry 5 --retry-all-errors --max-time 30 "$url/health"

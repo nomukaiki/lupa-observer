@@ -10,6 +10,9 @@ region     = "europe-west1"
 # search_console         = true
 # bing_webmaster_api_key = "…"
 
+# Let the main branch on GitHub deploy (see README.md): gh api repos/OWNER/REPO --jq .id
+# github_repository_id = "123456789"
+
 apps = {
   "example.com" = { name = "example.com", origins = ["https://example.com", "https://www.example.com"] }
   "my-app"      = { name = "My App", site = "https://my-app.example" }
