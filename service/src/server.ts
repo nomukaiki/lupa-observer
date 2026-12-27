@@ -161,7 +161,8 @@ export function createHandler(config: Config, store: Store): RequestListener {
     if (path === "/login" && req.method === "POST") return login(req, res);
     if (req.method !== "GET" && req.method !== "HEAD") throw new HttpError(405, "Method not allowed");
 
-    if (path === "/healthz") return send(res, 200, { ok: true });
+    // Not /healthz: Cloud Run reserves some paths ending in "z" and answers them itself.
+    if (path === "/health") return send(res, 200, { ok: true });
     if (path === "/lupa.js" && webSdk) {
       res.writeHead(200, {
         "Content-Type": "text/javascript; charset=utf-8",

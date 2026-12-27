@@ -103,7 +103,7 @@ resource "google_cloud_run_v2_service" "lupa" {
         period_seconds    = 5
         failure_threshold = 40
         http_get {
-          path = "/healthz"
+          path = "/health"
         }
       }
     }
