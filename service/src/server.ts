@@ -1,8 +1,9 @@
 import { readFileSync } from "node:fs";
 import type { IncomingMessage, RequestListener, ServerResponse } from "node:http";
-import { Auth } from "./auth.ts";
+import { PasswordCheck, Sessions } from "./auth.ts";
 import type { Store } from "./clickhouse.ts";
 import type { Config } from "./config.ts";
+import { begin, CALLBACK_PATH, finish, forget } from "./google.ts";
 import { MAX_BODY_BYTES, MAX_EVENTS, toRows } from "./ingest.ts";
 import { apps, live, overview, RANGES, type Range } from "./queries.ts";
 import { isBot } from "./useragent.ts";
@@ -23,17 +24,22 @@ class HttpError extends Error {
   }
 }
 
-/** All of Lupa's HTTP: the public collector, and the dashboard behind its password. */
+/** All of Lupa's HTTP: the public collector, and the dashboard behind its sign-in. */
 export function createHandler(config: Config, store: Store): RequestListener {
-  const auth = new Auth(config.dashboardPassword, config.sessionKey);
+  const google = "google" in config.signIn ? config.signIn.google : undefined;
+  const password = "password" in config.signIn ? new PasswordCheck(config.signIn.password) : undefined;
+  const sessions = "google" in config.signIn
+    ? new Sessions(config.sessionKey, `google ${config.signIn.google.clientId}`, (who) => google!.allowedEmails.includes(who))
+    : new Sessions(config.sessionKey, `password ${config.signIn.password}`);
   const appsByKey = new Map(config.apps.map((app) => [app.writeKey, app]));
   const page = (file: string, type: string) => ({ body: readFileSync(new URL(file, PUBLIC)), type });
   const assets: Record<string, { body: Buffer; type: string }> = {
-    "/login": page("login.html", "text/html; charset=utf-8"),
+    "/login": page(google ? "login-google.html" : "login.html", "text/html; charset=utf-8"),
     "/dashboard.css": page("dashboard.css", "text/css; charset=utf-8"),
     "/dashboard.js": page("dashboard.js", "text/javascript; charset=utf-8"),
     "/chart.js": page("chart.js", "text/javascript; charset=utf-8"),
     "/icon.svg": page("icon.svg", "image/svg+xml"),
+    "/google.svg": page("google.svg", "image/svg+xml"),
   };
   const index = page("index.html", "text/html; charset=utf-8");
   let webSdk: Buffer | undefined;
@@ -98,13 +104,31 @@ export function createHandler(config: Config, store: Store): RequestListener {
   }
 
   async function login(req: IncomingMessage, res: ServerResponse): Promise<void> {
+    if (!password) throw new HttpError(404, "Sign in with Google");
     const form = new URLSearchParams(await readBody(req, 4096));
-    const secure = req.headers["x-forwarded-proto"] === "https";
-    const result = auth.login(form.get("password") ?? "", secure);
-    const headers: Record<string, string> = "cookie" in result
-      ? { Location: "/", "Set-Cookie": result.cookie }
-      : { Location: `/login?error=${result.error}` };
+    const result = password.try(form.get("password") ?? "");
+    const headers: Record<string, string> = result === "ok"
+      ? { Location: "/", "Set-Cookie": sessions.start("password", isSecure(req)) }
+      : { Location: `/login?error=${result}` };
     res.writeHead(303, headers).end();
+  }
+
+  async function googleLogin(req: IncomingMessage, res: ServerResponse, url: URL): Promise<void> {
+    if (!google) throw new HttpError(404, "Not found");
+    const secure = isSecure(req);
+    // The address the browser used, so a new domain only has to be added to the OAuth client.
+    // Google refuses any address that is not listed there.
+    const redirectUri = `${secure ? "https" : "http"}://${req.headers.host}${CALLBACK_PATH}`;
+    if (url.pathname !== CALLBACK_PATH) {
+      const { location, cookie } = begin(google, redirectUri, secure);
+      res.writeHead(303, { Location: location, "Set-Cookie": cookie, "Cache-Control": "no-store" }).end();
+      return;
+    }
+    const outcome = await finish(google, url.searchParams, req.headers.cookie, redirectUri);
+    const cookies = [forget(secure)];
+    if ("email" in outcome) cookies.push(sessions.start(outcome.email, secure));
+    const location = "email" in outcome ? "/" : `/login?error=${outcome.error}`;
+    res.writeHead(303, { Location: location, "Set-Cookie": cookies, "Cache-Control": "no-store" }).end();
   }
 
   async function api(url: URL, res: ServerResponse): Promise<void> {
@@ -154,7 +178,9 @@ export function createHandler(config: Config, store: Store): RequestListener {
       return;
     }
 
-    const signedIn = auth.isSignedIn(req.headers.cookie);
+    if (path === "/login/google" || path === CALLBACK_PATH) return googleLogin(req, res, url);
+
+    const signedIn = sessions.isSignedIn(req.headers.cookie);
     if (path.startsWith("/api/")) {
       if (!signedIn) throw new HttpError(401, "Sign in first");
       return api(url, res);
@@ -186,6 +212,11 @@ export function createHandler(config: Config, store: Store): RequestListener {
 function send(res: ServerResponse, status: number, body: unknown): void {
   res.writeHead(status, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" });
   res.end(JSON.stringify(body));
+}
+
+/** Whether the browser came over HTTPS, which ends at the proxy in front. */
+function isSecure(req: IncomingMessage): boolean {
+  return req.headers["x-forwarded-proto"] === "https";
 }
 
 async function readBody(req: IncomingMessage, limit: number): Promise<string> {

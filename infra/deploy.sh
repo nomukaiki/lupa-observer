@@ -34,5 +34,9 @@ terraform apply -var "image_tag=${tag}" "$@"
 
 echo
 echo "Lupa:               $(terraform output -raw url)"
-echo "Dashboard password: terraform -chdir=infra output -raw dashboard_password"
+if grep -qE '^google_client_id *= *"[^"]' terraform.tfvars; then
+  echo "Dashboard sign-in:  Google, for the accounts in allowed_emails"
+else
+  echo "Dashboard password: terraform -chdir=infra output -raw dashboard_password"
+fi
 echo "Write keys:         terraform -chdir=infra output write_keys"

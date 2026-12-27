@@ -17,7 +17,7 @@ export function testConfig(overrides: Partial<Config> = {}): Config {
       { id: "ios", name: "iOS app", writeKey: "lw_ios_key" },
     ])),
     clickhouse: { url: "http://localhost:8123", user: "lupa", password: "lupa", database: "lupa_test" },
-    dashboardPassword: PASSWORD,
+    signIn: { password: PASSWORD },
     sessionKey: "test-session-key-test-session-key",
     countryHeader: "cf-ipcountry",
     webSdkPath: "/nonexistent",

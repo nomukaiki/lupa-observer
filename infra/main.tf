@@ -1,8 +1,11 @@
 locals {
-  name    = "lupa"
-  image   = "${google_artifact_registry_repository.images.registry_uri}/service:${var.image_tag}"
-  secrets = toset(["clickhouse-password", "dashboard-password", "session-key"])
-  domains = var.domain == "" ? toset([]) : toset(["ingest.${var.domain}", "app.${var.domain}"])
+  name   = "lupa"
+  image  = "${google_artifact_registry_repository.images.registry_uri}/service:${var.image_tag}"
+  google = var.google_client_id != ""
+  # The dashboard password stays generated, so it is there again if Google sign-in is taken out.
+  generated = toset(["clickhouse-password", "dashboard-password", "session-key"])
+  secrets   = setunion(local.generated, local.google ? ["google-client-secret"] : [])
+  domains   = var.domain == "" ? toset([]) : toset(["ingest.${var.domain}", "app.${var.domain}"])
 }
 
 resource "google_project_service" "apis" {
@@ -90,9 +93,9 @@ resource "google_artifact_registry_repository_iam_member" "build_push" {
 
 # --- Secrets ----------------------------------------------------------------
 
-# Generated here. Replacing dashboard-password or session-key signs everyone out.
+# Generated here, except the Google client secret. Replacing dashboard-password or session-key signs everyone out.
 resource "random_password" "secret" {
-  for_each = local.secrets
+  for_each = local.generated
   length   = each.key == "dashboard-password" ? 24 : 48
   special  = false
 }
@@ -109,7 +112,7 @@ resource "google_secret_manager_secret" "secret" {
 resource "google_secret_manager_secret_version" "secret" {
   for_each    = local.secrets
   secret      = google_secret_manager_secret.secret[each.key].id
-  secret_data = random_password.secret[each.key].result
+  secret_data = each.key == "google-client-secret" ? var.google_client_secret : random_password.secret[each.key].result
 }
 
 # Write keys end up inside pages and apps, so they are not secrets.

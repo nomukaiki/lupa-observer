@@ -12,7 +12,7 @@ SDKs, browser ──HTTPS──▶ Cloud Run  lupa ──private network──�
 | Disk `lupa-clickhouse-data` | 20 GB, a snapshot at 03:00 UTC kept 14 days. Terraform refuses to delete it |
 | Network `lupa` | The machine accepts port 8123 from Cloud Run only, and SSH through IAP |
 | Artifact Registry | `lupa` for our images; `lupa-docker-hub` fetches ClickHouse, as the machine cannot reach the internet |
-| Secret Manager | ClickHouse password, dashboard password and session key, all generated |
+| Secret Manager | ClickHouse password, dashboard password and session key, all generated, and the Google client secret |
 
 **Cost:** about $30 a month, nearly all of it the machine. That is an estimate: check it in the [pricing calculator](https://cloud.google.com/products/calculator), and set a budget alert.
 
@@ -51,11 +51,30 @@ terraform -chdir=infra output write_keys
 
 To add an app, add it to `apps` in `terraform.tfvars` and deploy.
 
+## Sign in with Google
+
+Until this is set up, the dashboard asks for the generated password. Afterwards the password no longer works, and only the accounts you list get in.
+
+1. In the [Google Auth Platform](https://console.cloud.google.com/auth/overview), choose Lupa's project and press **Get started**. Audience: **External**. The app asks only for the email address, so it needs no test users and no verification.
+2. [Create a client](https://console.cloud.google.com/auth/clients/create) of type **Web application**. Under **Authorized redirect URIs**, add Lupa's address followed by `/login/google/callback`, for example `https://lupa-….a.run.app/login/google/callback`.
+3. Copy the client ID and secret into `terraform.tfvars` straight away, as Google shows the secret only once. That file is not committed. Add who may come in:
+
+   ```hcl
+   google_client_id     = "….apps.googleusercontent.com"
+   google_client_secret = "…"
+   allowed_emails       = ["you@example.com"]
+   ```
+
+4. Deploy. Google can take from 5 minutes to a few hours to accept a new redirect address.
+
+Addresses must be Gmail or Google Workspace. Taking one off the list and deploying signs that person out. To go back to the password, remove the three settings and deploy.
+
 ## Your own domain
 
 1. Verify the domain in [Search Console](https://search.google.com/search-console) with the account that runs Terraform.
 2. Set `domain` in `terraform.tfvars` and deploy.
 3. Add two DNS records, `ingest` and `app`, each a CNAME to `ghs.googlehosted.com`. In Cloudflare, set them to "DNS only", or Google cannot issue the certificates.
+4. With Google sign-in, add `https://app.<domain>/login/google/callback` to the client's redirect URIs.
 
 Without Cloudflare's proxy in front, nothing tells Lupa the visitor's country, so the Countries list stays empty.
 

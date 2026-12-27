@@ -15,7 +15,7 @@ resource "google_cloud_run_v2_service" "lupa" {
   name                 = local.name
   location             = var.region
   ingress              = "INGRESS_TRAFFIC_ALL"
-  invoker_iam_disabled = true # The collector is public; the dashboard asks for its password.
+  invoker_iam_disabled = true # The collector is public; the dashboard has its own sign-in.
   deletion_protection  = false
 
   template {
@@ -68,6 +68,17 @@ resource "google_cloud_run_v2_service" "lupa" {
           origins  = app.origins
           writeKey = random_id.write_key[id].hex
         }])
+      }
+
+      dynamic "env" {
+        for_each = local.google ? {
+          GOOGLE_CLIENT_ID    = var.google_client_id
+          LUPA_ALLOWED_EMAILS = join(",", var.allowed_emails)
+        } : {}
+        content {
+          name  = env.key
+          value = env.value
+        }
       }
 
       dynamic "env" {
