@@ -1,0 +1,14 @@
+{
+  "name": "@lupa-observer/camera",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "node src/main.ts",
+    "typecheck": "tsc --noEmit",
+    "test": "node --test 'test/*.test.ts'"
+  },
+  "dependencies": {
+    "playwright-core": "1.63.0"
+  }
+}

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Builds the image with Cloud Build and rolls everything out with Terraform.
+# Builds the images with Cloud Build and rolls everything out with Terraform.
 # GitHub deploys merges to main by itself (see README.md); this is for changes to the infrastructure and its settings.
 # Run from anywhere: infra/deploy.sh   (extra arguments go to terraform apply)
 set -euo pipefail
@@ -15,23 +15,37 @@ if [[ -n "$(git status --porcelain -- .. ':!.')" ]]; then
   tag="${tag}-dirty-$(date +%Y%m%d%H%M%S)"
 fi
 
+# Named after what is in camera/, so that it is only built when that changes.
+camera_tag="$(git rev-parse --short HEAD:camera)"
+if [[ -n "$(git status --porcelain -- ../camera)" ]]; then
+  camera_tag="${camera_tag}-dirty-$(date +%Y%m%d%H%M%S)"
+fi
+
 echo "==> Registry and build account (project ${project}, tag ${tag})"
-terraform apply -var "image_tag=${tag}" \
+terraform apply -var "image_tag=${tag}" -var "camera_tag=${camera_tag}" \
   -target=google_artifact_registry_repository_iam_member.build_push \
   -target=google_project_iam_member.build \
   "$@"
 
-image="$(terraform output -raw image_repository):${tag}"
-echo "==> Building ${image}"
-gcloud builds submit .. \
-  --project "${project}" \
-  --region "${region}" \
-  --config cloudbuild.yaml \
-  --substitutions "_IMAGE=${image}" \
-  --service-account "$(terraform output -raw build_service_account)"
+build() { # image folder
+  echo "==> Building $1"
+  gcloud builds submit "$2" \
+    --project "${project}" \
+    --region "${region}" \
+    --config cloudbuild.yaml \
+    --substitutions "_IMAGE=$1" \
+    --service-account "$(terraform output -raw build_service_account)"
+}
+
+repository="$(terraform output -raw image_repository)"
+build "${repository}:${tag}" ..
+camera="${repository%/*}/camera:${camera_tag}"
+if ! gcloud artifacts docker images describe "${camera}" --project "${project}" >/dev/null 2>&1; then
+  build "${camera}" ../camera
+fi
 
 echo "==> Deploying"
-terraform apply -var "image_tag=${tag}" "$@"
+terraform apply -var "image_tag=${tag}" -var "camera_tag=${camera_tag}" "$@"
 
 echo
 echo "Lupa:               $(terraform output -raw url)"

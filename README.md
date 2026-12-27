@@ -7,6 +7,7 @@ Website: [lupa.observer](https://lupa.observer)
 | Folder | What it is |
 |--------|------------|
 | [`service/`](service) | The collector, the event store's schema, the query API and the dashboard: one Node 22 service on ClickHouse |
+| [`camera/`](camera) | Takes the pictures of websites for the dashboard: a browser, in a service of its own |
 | [`sdk/js/`](sdk/js) | SDK for websites: a 2 KB script, or an npm package |
 | [`sdk/swift/`](sdk/swift) | SDK for iPhone, Watch, Mac, TV and Vision apps, as a Swift package |
 | [`infra/`](infra) | Terraform for Google Cloud: Cloud Run, and ClickHouse on a small VM |
@@ -38,6 +39,7 @@ npm run seed -w service
 npm run typecheck
 npm test
 npm run test:clickhouse -w service   # needs the ClickHouse from compose.yaml
+(cd camera && npm run typecheck && npm test)
 swift test                           # on a Mac, or in the swift:6.2 Docker image
 ```
 
@@ -56,13 +58,16 @@ Apps are listed in the `LUPA_APPS` setting, as JSON:
 
 - `writeKey` is any unique text of 8 characters or more, for example `lw_$(openssl rand -hex 12)`. It ends up in the page or the app, so it names the app and is not a secret.
 - `origins` limits a website's key to that website. Leave it out for native apps.
-- `site` is the app's website, for the Search view: whether crawlers may read it, what its pages say about themselves, and its searches in Google and Bing. It is the first of `origins` unless you set it. [infra/README.md](infra/README.md#search-engines) says how to connect Google and Bing.
+- `site` is the app's website, for the screenshots of its pages and the Search view: whether crawlers may read it, what its pages say about themselves, and its searches in Google and Bing. It is the first of `origins` unless you set it. [infra/README.md](infra/README.md#search-engines) says how to connect Google and Bing.
 - One product on several platforms can share one entry: the dashboard has a platform filter.
 
-Once an app has sent views, its dashboard lists its screens. Drop a screenshot on each to see it beside its numbers, or add several at once: a file goes to the screen it is named after. For a website, this takes them, on a phone and on a computer:
+Once an app has sent views, its dashboard lists its screens. Lupa takes the screenshots of a website's public pages itself, from `site`. For everything else, drop a screenshot on each screen, or add several at once: a file goes to the screen it is named after. Remove one, and Lupa takes no new one until you ask.
+
+On your own computer that needs the camera running too, and `LUPA_CAMERA_URL` in `service/.env`:
 
 ```bash
-npm run capture -w service -- https://example.com   # writes service/captures/example.com/
+npx playwright install chromium-headless-shell   # once
+PORT=8090 npm start --prefix camera
 ```
 
 To see where people click, turn clicks on: `data-clicks` in a website's script tag, or `recordsTaps: true` in an app.

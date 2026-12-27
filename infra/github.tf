@@ -52,7 +52,7 @@ resource "google_service_account_iam_member" "deploy_github" {
   member             = "principalSet://iam.googleapis.com/${google_iam_workload_identity_pool.github[0].name}/attribute.repository_id/${var.github_repository_id}"
 }
 
-# What a deploy needs: push an image, change this one service, and let it go on running as its own account.
+# What a deploy needs: push an image, change these two services, and let them go on running as their own accounts.
 resource "google_artifact_registry_repository_iam_member" "deploy_push" {
   count      = local.github ? 1 : 0
   repository = google_artifact_registry_repository.images.name
@@ -69,9 +69,24 @@ resource "google_cloud_run_v2_service_iam_member" "deploy" {
   member   = google_service_account.deploy[0].member
 }
 
+resource "google_cloud_run_v2_service_iam_member" "deploy_camera" {
+  count    = local.github ? 1 : 0
+  name     = google_cloud_run_v2_service.camera.name
+  location = var.region
+  role     = "roles/run.developer"
+  member   = google_service_account.deploy[0].member
+}
+
 resource "google_service_account_iam_member" "deploy_run_as" {
   count              = local.github ? 1 : 0
   service_account_id = google_service_account.run.name
+  role               = "roles/iam.serviceAccountUser"
+  member             = google_service_account.deploy[0].member
+}
+
+resource "google_service_account_iam_member" "deploy_run_camera_as" {
+  count              = local.github ? 1 : 0
+  service_account_id = google_service_account.camera.name
   role               = "roles/iam.serviceAccountUser"
   member             = google_service_account.deploy[0].member
 }

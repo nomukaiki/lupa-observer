@@ -1,9 +1,11 @@
 import assert from "node:assert/strict";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { test } from "node:test";
 import type { Store } from "../src/clickhouse.ts";
 import { parseApps } from "../src/config.ts";
 import type { EventRow } from "../src/ingest.ts";
-import { batch, event, post, serve, signIn } from "./helpers.ts";
+import { batch, event, post, serve, signIn, testConfig } from "./helpers.ts";
 
 function memoryStore(): Store & { rows: EventRow[] } {
   const rows: EventRow[] = [];
@@ -124,4 +126,53 @@ test("pictures need a sign-in, a known app and a JPEG", async (t) => {
   assert.equal(await put(`${address}&layout=fridge`, jpeg), 400);
   assert.equal((await fetch(address, { headers })).status, 404);
   assert.equal(await put(`${base}/api/overview?app=ios`, jpeg), 405);
+});
+
+test("takes a picture of a page on the app's own website", async (t) => {
+  const jpeg = Buffer.from([0xff, 0xd8, 0xff, 0xe0]);
+  const asked: unknown[] = [];
+  const camera = createServer(async (req, res) => {
+    let body = "";
+    for await (const chunk of req) body += chunk;
+    asked.push(JSON.parse(body));
+    if (body.includes("/account")) res.writeHead(422).end(JSON.stringify({ error: "The page leads to another one" }));
+    else if (body.includes("/slow")) res.writeHead(502).end("{}");
+    else res.end(jpeg);
+  });
+  await new Promise<void>((resolve) => camera.listen(0, "127.0.0.1", resolve));
+  t.after(() => camera.close());
+  const stored: unknown[] = [];
+  const store: Store = {
+    insert: async (_, rows) => void stored.push(...(rows as { page: string; bytes: number }[]).map(({ page, bytes }) => [page, bytes])),
+    query: async () => [],
+  };
+  const base = await serve(t, store, testConfig({ camera: { url: `http://127.0.0.1:${(camera.address() as AddressInfo).port}` } }));
+  const take = (query: string, headers?: Record<string, string>) => fetch(`${base}/api/picture?${query}`, { method: "POST", ...(headers && { headers }) });
+  const headers = { Cookie: await signIn(base) };
+  const about = "app=site&platform=web&layout=phone&page=/about";
+
+  assert.equal((await take(about)).status, 401);
+  assert.equal((await take(about, headers)).status, 200);
+  assert.deepEqual(asked, [{ url: "https://site.example/about", layout: "phone" }]);
+  assert.deepEqual(stored, [["/about", 4]]);
+
+  // Not an address on the website, whatever an event called its page.
+  for (const page of ["@evil.example/", ".evil.example/", "Trips", "/invite/:token"]) {
+    assert.equal((await take(`app=site&platform=web&layout=phone&page=${encodeURIComponent(page)}`, headers)).status, 404, page);
+  }
+  assert.equal((await take("app=ios&platform=ios&layout=phone&page=/about", headers)).status, 404);
+  assert.equal(asked.length, 1);
+
+  // What can never work is remembered, so that it is not tried at every visit; a bad moment is not.
+  const refused = await take("app=site&platform=web&layout=phone&page=/account", headers);
+  assert.equal(refused.status, 422);
+  assert.deepEqual(await refused.json(), { error: "The page leads to another one" });
+  assert.equal((await take("app=site&platform=web&layout=phone&page=/slow", headers)).status, 502);
+  assert.deepEqual(stored, [["/about", 4], ["/account", 0]]);
+});
+
+test("without a camera, pictures are only added by hand", async (t) => {
+  const base = await serve(t, memoryStore());
+  const headers = { Cookie: await signIn(base) };
+  assert.equal((await fetch(`${base}/api/picture?app=site&platform=web&layout=phone&page=/`, { method: "POST", headers })).status, 404);
 });

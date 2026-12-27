@@ -6,7 +6,7 @@ website ──lupa.js──┐
 iOS app ──Swift────┘         (service/)     events        (service/)     (service/public)
 ```
 
-One service does all of it, and one ClickHouse table holds the events. The service keeps nothing in memory between requests except failed sign-in attempts, so it can scale to zero and to several instances.
+One service does all of it, except for [pictures of websites](#pictures-of-websites), and one ClickHouse table holds the events. The service keeps nothing in memory between requests except failed sign-in attempts, so it can scale to zero and to several instances.
 
 ## Decisions
 
@@ -20,7 +20,7 @@ One service does all of it, and one ClickHouse table holds the events. The servi
 | No queue in front of ClickHouse | A request is acknowledged only once ClickHouse has written it; until then the SDKs keep the events and send again |
 | Search numbers are asked of Google and Bing when someone looks, and not stored | Google keeps 16 months itself. Storing them needs a schedule and a table, for nothing the dashboard shows |
 | Search Console sees Lupa as its own service account | No key and no sign-in to renew. A site's owner adds or removes that address in Search Console |
-| The owner adds the pictures of screens in the dashboard; the SDKs never take any | A capture of a real screen can hold personal data, and would change what apps must declare |
+| Lupa pictures public website pages itself, and the owner adds the other screens; the SDKs never take any | A capture of a real screen can hold personal data, and would change what apps must declare |
 | Pictures live in ClickHouse, in a small table of their own | A few hundred KB per screen does not need a bucket, and the disk snapshots cover them |
 | Google sign-in with a list of addresses in the settings; a shared password only where Google is not set up | No accounts or passwords to keep. The list is checked on every request, so taking someone off it signs them out |
 
@@ -75,6 +75,16 @@ The dashboard shows each screen or page with its picture, its numbers and what p
 
 A `track` event without a `page` counts for the last screen shown before it in the same session.
 
+### Pictures of websites
+
+For an app with a `site`, Lupa takes the pictures itself. The first time the dashboard shows a page without one, it asks the service, which asks the camera (`camera/`): a browser that opens the page as a new visitor, on the same kind of device, and answers with a JPEG.
+
+- **A service of its own.** A browser opens whatever a page asks for, so it runs without access to ClickHouse, secrets or anything else in the project. It also keeps the main service free of dependencies.
+- **Only the app's own website.** Page names come in with events, so anyone can make one up. The service adds the name to `site` and never asks for another host.
+- **Not counted.** The camera blocks its own visits from reaching the collector.
+- **What it cannot picture:** pages behind a sign-in, names such as `/invite/:token` that stand for many addresses, and native apps. If a page leads elsewhere or answers with an error, no picture is stored, and Lupa does not try again by itself. A page that shows its sign-in at the same address does get pictured that way.
+- **Leaving a page out:** remove its picture. Lupa takes no new one until someone asks.
+
 ### Clicks
 
 With `data-clicks` or `recordsTaps`, the SDKs also send `{ "id", "type": "tap", "timestamp", "page", "x", "y" }`, where `x` and `y` are parts of the page's width and height. The dashboard draws them over the picture.
@@ -89,7 +99,7 @@ With `data-clicks` or `recordsTaps`, the SDKs also send `{ "id", "type": "tap", 
 - The web SDK sends the path of a page, never its query string, and only the host of the page that linked to it.
 - Browser and system are stored as families ("Safari", "iOS"), not as the full user agent.
 - The SDKs keep a random id on the device but set no cookies. In the EU and UK that id needs consent just as a cookie does: use `requireConsent`, or `persistence: "memory"` on the web.
-- The pictures of screens are the ones you add. Take them with made-up data: everyone who can sign in sees them.
+- The pictures of websites show what any visitor sees. Take the ones you add yourself with made-up data: everyone who can sign in to the dashboard sees them.
 - Both SDKs have `optOut()`, which also deletes what is on the device.
 
 ## Next

@@ -80,6 +80,11 @@ resource "google_cloud_run_v2_service" "lupa" {
         value = var.search_console ? "on" : "off"
       }
 
+      env {
+        name  = "LUPA_CAMERA_URL"
+        value = google_cloud_run_v2_service.camera.uri
+      }
+
       dynamic "env" {
         for_each = local.google ? {
           GOOGLE_CLIENT_ID    = var.google_client_id

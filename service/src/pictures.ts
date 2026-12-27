@@ -21,7 +21,7 @@ export function isJpeg(image: Buffer): boolean {
   return image.length > 3 && image[0] === 0xff && image[1] === 0xd8 && image[2] === 0xff;
 }
 
-/** Stores a screen's picture, replacing the one before. An empty image removes it. */
+/** Stores a screen's picture, replacing the one before. An empty image removes it, and keeps the camera from adding one by itself. */
 export async function savePicture(store: Store, key: PictureKey, image: Buffer): Promise<void> {
   await store.insert("pictures", [{
     workspace_id: key.workspace,
@@ -43,11 +43,11 @@ export async function readPicture(store: Store, key: PictureKey): Promise<Buffer
   return row?.image ? Buffer.from(row.image, "base64") : null;
 }
 
-/** When each of an app's pictures was stored, in unix milliseconds. */
-export function listPictures(store: Store, workspace: string, app: string): Promise<{ platform: string; layout: string; page: string; version: number }[]> {
+/** When each of an app's pictures was stored, in unix milliseconds, or that it was removed. */
+export function listPictures(store: Store, workspace: string, app: string): Promise<{ platform: string; layout: string; page: string; version: number; bytes: number }[]> {
   return store.query(
-    `SELECT platform, layout, page, toUnixTimestamp64Milli(updated_at) AS version
-     FROM pictures FINAL WHERE ${WHERE_APP} AND bytes > 0`,
+    `SELECT platform, layout, page, toUnixTimestamp64Milli(updated_at) AS version, bytes
+     FROM pictures FINAL WHERE ${WHERE_APP}`,
     { workspace, app },
   );
 }

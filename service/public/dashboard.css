@@ -112,7 +112,8 @@ button { cursor: pointer; }
 .screen table { margin: 0; table-layout: fixed; }
 .screen td:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .screen .num { width: 60px; }
-.screen .actions { display: flex; gap: 8px; margin-top: auto; }
+.screen .actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: auto; }
+.screen .actions button { margin: 0; padding: 0 8px; }
 .screen .error { margin: 0; color: var(--bad); }
 
 .plot { position: relative; margin-top: 12px; }
