@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { test } from "node:test";
@@ -69,10 +70,19 @@ test("a storage failure asks the SDK to send again", async (t) => {
   assert.equal((await post(base, batch([event()]))).status, 503);
 });
 
+test("says which version it is", async (t) => {
+  const { version } = JSON.parse(await readFile(new URL("../../package.json", import.meta.url), "utf8")) as { version: string };
+  const base = await serve(t, memoryStore());
+  assert.equal(((await (await fetch(`${base}/health`)).json()) as { version: string }).version, version);
+  const dashboard = await (await fetch(base, { headers: { Cookie: await signIn(base) } })).text();
+  assert.ok(dashboard.includes(`Lupa ${version}<`));
+  assert.ok(!dashboard.includes("{{"));
+});
+
 test("answers health checks without a password", async (t) => {
   const response = await fetch(`${await serve(t, memoryStore())}/health`);
   assert.equal(response.status, 200);
-  assert.deepEqual(await response.json(), { ok: true });
+  assert.equal(((await response.json()) as { ok: boolean }).ok, true);
 });
 
 test("the dashboard and its data need the password", async (t) => {

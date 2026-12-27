@@ -66,6 +66,32 @@ jobs:
       - run: terraform init -backend=false
       - run: terraform validate
 
+  version:
+    name: Version
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: A change to what runs raises the version
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          before="$(git show "$BASE:package.json" | jq -r '.version // "0.0.0"')"
+          now="$(jq -r .version package.json)"
+          if ! [[ "$now" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error file=package.json::\"$now\" is not a version such as 1.4.2"; exit 1
+          fi
+          if git diff --quiet "$BASE...HEAD" -- service/src service/public service/migrations camera sdk Dockerfile; then
+            echo "Nothing that runs has changed"; exit 0
+          fi
+          if [[ "$now" == "$before" || "$(printf '%s\n' "$before" "$now" | sort -V | tail -1)" != "$now" ]]; then
+            echo "::error file=package.json::Raise the version above $before (README.md, \"Versions\")"; exit 1
+          fi
+          echo "$before -> $now"
+
   # Set up in infra/README.md, "From GitHub". Without the DEPLOY variable, as in a fork, it is skipped.
   deploy:
     name: Deploy to Cloud Run
@@ -101,7 +127,7 @@ jobs:
         run: |
           tag="$(git rev-parse --short HEAD)"
           gcloud auth configure-docker "${IMAGE%%/*}" --quiet
-          docker build -t "$IMAGE:$tag" .
+          docker build -t "$IMAGE:$tag" --build-arg "COMMIT=$tag" .
           docker push --quiet "$IMAGE:$tag"
           echo "TAG=$tag" >> "$GITHUB_ENV"
       - name: Deploy the camera
@@ -122,4 +148,24 @@ jobs:
         run: |
           url="$(gcloud run services describe lupa --region "$REGION" --project "$PROJECT" --format 'value(status.url)')"
           echo "::add-mask::$url"
-          curl --fail --silent --show-error --retry 5 --retry-all-errors --max-time 30 "$url/health"
+          curl --fail --silent --show-error --retry 5 --retry-all-errors --max-time 30 "$url/health" | jq --exit-status --arg commit "$TAG" '.commit == $commit'
+
+  release:
+    name: Release
+    needs: deploy
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write # to add the tag and the release
+    steps:
+      - uses: actions/checkout@v4
+      - name: Tag a new version once it is live
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="v$(jq -r .version package.json)"
+          if gh release view "$tag" >/dev/null 2>&1; then
+            echo "$tag is already there"
+          else
+            gh release create "$tag" --target "$GITHUB_SHA" --generate-notes
+          fi
