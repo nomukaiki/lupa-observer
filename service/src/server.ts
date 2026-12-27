@@ -6,7 +6,8 @@ import type { Config } from "./config.ts";
 import { SEARCH_RANGES, type SearchRange } from "./engines.ts";
 import { begin, CALLBACK_PATH, finish, forget } from "./google.ts";
 import { MAX_BODY_BYTES, MAX_EVENTS, toRows } from "./ingest.ts";
-import { apps, live, overview, RANGES, type Range } from "./queries.ts";
+import { isJpeg, LAYOUTS, MAX_PICTURE_BYTES, readPicture, savePicture } from "./pictures.ts";
+import { apps, live, overview, RANGES, screens, type Range } from "./queries.ts";
 import { Search, type Site } from "./search.ts";
 import { isBot } from "./useragent.ts";
 
@@ -41,6 +42,8 @@ export function createHandler(config: Config, store: Store): RequestListener {
     "/dashboard.css": page("dashboard.css", "text/css; charset=utf-8"),
     "/dashboard.js": page("dashboard.js", "text/javascript; charset=utf-8"),
     "/search.js": page("search.js", "text/javascript; charset=utf-8"),
+    "/screens.js": page("screens.js", "text/javascript; charset=utf-8"),
+    "/heat.js": page("heat.js", "text/javascript; charset=utf-8"),
     "/chart.js": page("chart.js", "text/javascript; charset=utf-8"),
     "/icon.svg": page("icon.svg", "image/svg+xml"),
     "/google.svg": page("google.svg", "image/svg+xml"),
@@ -91,7 +94,7 @@ export function createHandler(config: Config, store: Store): RequestListener {
       send(res, 202, { accepted: 0, rejected: body.events.length });
       return;
     }
-    const { rows, rejected } = toRows(body, {
+    const { rows, taps, rejected } = toRows(body, {
       workspace: config.workspace,
       app,
       receivedAt: new Date(),
@@ -99,12 +102,12 @@ export function createHandler(config: Config, store: Store): RequestListener {
       country: country(req.headers[config.countryHeader]),
     });
     try {
-      await store.insert("events", rows);
+      await Promise.all([store.insert("events", rows), store.insert("taps", taps)]);
     } catch (error) {
       console.error("Storing events failed:", error);
       throw new HttpError(503, "Not stored, send again");
     }
-    send(res, 202, { accepted: rows.length, rejected });
+    send(res, 202, { accepted: rows.length + taps.length, rejected });
   }
 
   async function login(req: IncomingMessage, res: ServerResponse): Promise<void> {
@@ -135,7 +138,31 @@ export function createHandler(config: Config, store: Store): RequestListener {
     res.writeHead(303, { Location: location, "Set-Cookie": cookies, "Cache-Control": "no-store" }).end();
   }
 
-  async function api(url: URL, res: ServerResponse): Promise<void> {
+  async function picture(req: IncomingMessage, res: ServerResponse, url: URL, app: string, platform: string): Promise<void> {
+    const page = url.searchParams.get("page") ?? "";
+    const layout = url.searchParams.get("layout") ?? "";
+    if (!page || page.length > 512 || !platform || platform.length > 32 || !LAYOUTS.has(layout)) {
+      throw new HttpError(400, "Say which page, platform and layout");
+    }
+    const key = { workspace: config.workspace, app, platform, layout, page };
+    if (req.method === "PUT" || req.method === "DELETE") {
+      const image = req.method === "PUT" ? await readBytes(req, MAX_PICTURE_BYTES) : Buffer.alloc(0);
+      if (req.method === "PUT" && !isJpeg(image)) throw new HttpError(415, "The picture must be a JPEG");
+      await savePicture(store, key, image);
+      send(res, 200, { ok: true });
+      return;
+    }
+    const image = await readPicture(store, key);
+    if (!image) throw new HttpError(404, "No picture");
+    res.writeHead(200, {
+      ...PAGE_HEADERS,
+      "Content-Type": "image/jpeg",
+      // The dashboard puts the picture's version in the address, so a new one is a new address.
+      "Cache-Control": "private, max-age=31536000, immutable",
+    }).end(image);
+  }
+
+  async function api(req: IncomingMessage, res: ServerResponse, url: URL): Promise<void> {
     if (url.pathname === "/api/apps") {
       send(res, 200, await apps(store, config.workspace, config.apps));
       return;
@@ -143,16 +170,18 @@ export function createHandler(config: Config, store: Store): RequestListener {
     const app = url.searchParams.get("app") ?? "";
     if (!config.apps.some((a) => a.id === app)) throw new HttpError(404, "Unknown app");
     const platform = url.searchParams.get("platform") ?? "";
+    if (url.pathname === "/api/picture") return picture(req, res, url, app, platform);
     if (url.pathname === "/api/live") {
       send(res, 200, await live(store, { workspace: config.workspace, app, platform }));
       return;
     }
-    if (url.pathname === "/api/overview") {
+    if (url.pathname === "/api/overview" || url.pathname === "/api/screens") {
       const range = url.searchParams.get("range") ?? "7d";
       if (!Object.hasOwn(RANGES, range)) throw new HttpError(400, "Unknown range");
       const timezone = url.searchParams.get("tz") ?? "UTC";
       if (!isTimezone(timezone)) throw new HttpError(400, "Unknown time zone");
-      send(res, 200, await overview(store, { workspace: config.workspace, app, platform, range: range as Range, timezone }));
+      const answer = url.pathname === "/api/screens" ? screens : overview;
+      send(res, 200, await answer(store, { workspace: config.workspace, app, platform, range: range as Range, timezone }));
       return;
     }
     throw new HttpError(404, "Not found");
@@ -186,7 +215,8 @@ export function createHandler(config: Config, store: Store): RequestListener {
       if (!sessions.isSignedIn(req.headers.cookie)) throw new HttpError(401, "Sign in first");
       return searchApi(req, res, url);
     }
-    if (req.method !== "GET" && req.method !== "HEAD") throw new HttpError(405, "Method not allowed");
+    const changesPicture = path === "/api/picture" && (req.method === "PUT" || req.method === "DELETE");
+    if (req.method !== "GET" && req.method !== "HEAD" && !changesPicture) throw new HttpError(405, "Method not allowed");
 
     // Not /healthz: Cloud Run reserves some paths ending in "z" and answers them itself.
     if (path === "/health") return send(res, 200, { ok: true });
@@ -211,7 +241,7 @@ export function createHandler(config: Config, store: Store): RequestListener {
     const signedIn = sessions.isSignedIn(req.headers.cookie);
     if (path.startsWith("/api/")) {
       if (!signedIn) throw new HttpError(401, "Sign in first");
-      return api(url, res);
+      return api(req, res, url);
     }
     if (path === "/") {
       if (!signedIn) {
@@ -248,6 +278,10 @@ function isSecure(req: IncomingMessage): boolean {
 }
 
 async function readBody(req: IncomingMessage, limit: number): Promise<string> {
+  return (await readBytes(req, limit)).toString("utf8");
+}
+
+async function readBytes(req: IncomingMessage, limit: number): Promise<Buffer> {
   const chunks: Buffer[] = [];
   let size = 0;
   for await (const chunk of req as AsyncIterable<Buffer>) {
@@ -255,7 +289,7 @@ async function readBody(req: IncomingMessage, limit: number): Promise<string> {
     if (size > limit) throw new HttpError(413, "The body is too large");
     chunks.push(chunk);
   }
-  return Buffer.concat(chunks).toString("utf8");
+  return Buffer.concat(chunks);
 }
 
 /** Two letters or nothing: Cloudflare says XX for unknown and T1 for Tor. */

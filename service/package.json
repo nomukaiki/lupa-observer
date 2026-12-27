@@ -6,6 +6,7 @@
   "scripts": {
     "start": "node src/main.ts",
     "dev": "node --watch --env-file=.env src/main.ts",
+    "capture": "node scripts/capture.ts",
     "seed": "node --env-file=.env scripts/seed.ts",
     "typecheck": "tsc --noEmit",
     "test": "node --test 'test/*.test.ts'",

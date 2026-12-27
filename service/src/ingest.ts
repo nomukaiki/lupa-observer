@@ -41,6 +41,19 @@ export interface EventRow {
   properties: Record<string, string>;
 }
 
+/** One row of the `taps` table: where, but not who, and only roughly when. */
+export interface TapRow {
+  workspace_id: string;
+  app_id: string;
+  platform: string;
+  layout: string;
+  page: string;
+  hour: string;
+  x: number;
+  y: number;
+  event_id: string;
+}
+
 export interface RequestInfo {
   workspace: string;
   app: AppConfig;
@@ -55,16 +68,64 @@ type Json = Record<string, unknown>;
  * Turns a request body into rows. A malformed event is left out and counted,
  * so that one bad event never costs the rest of its batch.
  */
-export function toRows(body: Json, info: RequestInfo): { rows: EventRow[]; rejected: number } {
+export function toRows(body: Json, info: RequestInfo): { rows: EventRow[]; taps: TapRow[]; rejected: number } {
   const events = Array.isArray(body.events) ? body.events : [];
   const context = object(body.context);
   const offset = clockOffset(body.sent_at, info.receivedAt);
   const rows: EventRow[] = [];
-  for (const event of events) {
-    const row = toRow(object(event), context, offset, info);
-    if (row) rows.push(row);
+  const taps: TapRow[] = [];
+  for (const item of events) {
+    const event = object(item);
+    if (event.type === "tap") {
+      const tap = toTap(event, context, offset, info);
+      if (tap) taps.push(tap);
+    } else {
+      const row = toRow(event, context, offset, info);
+      if (row) rows.push(row);
+    }
   }
-  return { rows, rejected: events.length - rows.length };
+  return { rows, taps, rejected: events.length - rows.length - taps.length };
+}
+
+function toTap(event: Json, context: Json, offset: number, info: RequestInfo): TapRow | null {
+  const id = text(event.id, 64);
+  const page = text(event.page, 512);
+  const { x, y } = event;
+  const time = eventTime(event.timestamp, offset, info.receivedAt);
+  if (!id || !page || !isPart(x) || !isPart(y) || !time) return null;
+  const platform = text(context.platform, 32) || "unknown";
+  const device = platform === "web" ? parseUserAgent(info.userAgent).device : text(context.device, 64);
+  time.setUTCMinutes(0, 0, 0);
+  return {
+    workspace_id: info.workspace,
+    app_id: info.app.id,
+    platform,
+    layout: layoutOf(platform, device),
+    page,
+    hour: time.toISOString().slice(0, 19).replace("T", " "),
+    x,
+    y,
+    event_id: id,
+  };
+}
+
+function isPart(value: unknown): value is number {
+  return typeof value === "number" && value >= 0 && value <= 1;
+}
+
+/** Which of a page's shapes someone saw. queries.ts says the same in SQL, for the events. */
+function layoutOf(platform: string, device: string): string {
+  if (platform === "web") return device === "Phone" ? "phone" : device === "Tablet" ? "tablet" : "desktop";
+  if (platform === "ios") return device.startsWith("iPad") ? "tablet" : "phone";
+  return "";
+}
+
+/** When it happened by our clock, or null when that is unknown or too long ago. */
+function eventTime(timestamp: unknown, offset: number, receivedAt: Date): Date | null {
+  const sent = typeof timestamp === "string" ? Date.parse(timestamp) : NaN;
+  const received = receivedAt.getTime();
+  const time = Math.min(sent + offset, received);
+  return Number.isNaN(time) || received - time > MAX_AGE_MS ? null : new Date(time);
 }
 
 function toRow(event: Json, context: Json, offset: number, info: RequestInfo): EventRow | null {
@@ -73,12 +134,8 @@ function toRow(event: Json, context: Json, offset: number, info: RequestInfo): E
   const name = text(event.name, 128);
   const anonymousId = text(event.anonymous_id, 64);
   const userId = text(event.user_id, 128);
-  const timestamp = typeof event.timestamp === "string" ? Date.parse(event.timestamp) : NaN;
-  if (!id || !EVENT_TYPES.has(type) || !name || (!anonymousId && !userId) || Number.isNaN(timestamp)) return null;
-
-  const received = info.receivedAt.getTime();
-  const time = Math.min(timestamp + offset, received);
-  if (received - time > MAX_AGE_MS) return null;
+  const time = eventTime(event.timestamp, offset, info.receivedAt);
+  if (!id || !EVENT_TYPES.has(type) || !name || (!anonymousId && !userId) || !time) return null;
 
   const web = context.platform === "web" ? parseUserAgent(info.userAgent) : null;
   const utm = object(event.utm);
@@ -90,7 +147,7 @@ function toRow(event: Json, context: Json, offset: number, info: RequestInfo): E
     event_id: id,
     event_type: type,
     event_name: name,
-    event_time: clickhouseTime(new Date(time)),
+    event_time: clickhouseTime(time),
     received_at: clickhouseTime(info.receivedAt),
     anonymous_id: anonymousId,
     user_id: userId,

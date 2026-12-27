@@ -62,7 +62,7 @@ private extension Engine {
 @Test func sendsTheFormatTheCollectorReads() async throws {
     let server = FakeServer(), device = Device()
     let engine = device.launch(server)
-    engine.add(type: .screen, name: "screen_view", page: "Trips")
+    engine.screen("Trips")
     engine.add(type: .track, name: "trip_added", properties: ["from": "LST", "stops": 3, "direct": true, "km": 1.5])
     await engine.flushed()
 
@@ -75,7 +75,7 @@ private extension Engine {
     #expect(context["sdk_name"] == "lupa-swift")
 
     #expect(server.values("type") == ["screen", "track"])
-    #expect(server.values("page") == ["Trips", nil])
+    #expect(server.values("page") == ["Trips", "Trips"])
     #expect(server.values("timestamp")[0] == "2027-01-15T08:00:00.000Z")
     let properties = try #require(server.events[1]["properties"] as? [String: Any])
     #expect(properties["from"] as? String == "LST")
@@ -184,4 +184,32 @@ private extension Engine {
     await engine.flushed()
     #expect(server.values("name") == ["allowed"])
     #expect(server.values("user_id") == [nil])
+}
+
+@Test func aTapBelongsToTheFrontScreenAndToNobody() async throws {
+    let server = FakeServer(), device = Device()
+    let engine = device.launch(server)
+    let trips = UUID(), sheet = UUID()
+    engine.tap(x: 0.1, y: 0.1) // No screen has a name yet.
+    engine.screen("Trips", id: trips)
+    engine.screen("Add trip", id: sheet)
+    engine.tap(x: 0.5, y: 0.25)
+    engine.screenClosed(id: sheet)
+    engine.tap(x: 0.5, y: 0.75)
+    engine.tap(x: 1.5, y: 0.5)
+    await engine.flushed()
+
+    let taps = server.events.filter { $0["type"] as? String == "tap" }
+    #expect(taps.map { $0["page"] as? String } == ["Add trip", "Trips"])
+    #expect(taps.map { $0["y"] as? Double } == [0.25, 0.75])
+    #expect(try Set(#require(taps.first).keys) == ["id", "type", "timestamp", "page", "x", "y"])
+}
+
+@Test func tapsNeedConsentToo() async {
+    let server = FakeServer(), device = Device()
+    let engine = device.launch(server, requiresConsent: true)
+    engine.screen("Trips")
+    engine.tap(x: 0.5, y: 0.5)
+    await engine.flushed()
+    #expect(server.batches.isEmpty)
 }

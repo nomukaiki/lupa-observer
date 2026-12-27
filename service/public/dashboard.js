@@ -1,5 +1,6 @@
 import { compact, el, lineChart } from "/chart.js";
 import { SEARCH_RANGES, searchView } from "/search.js";
+import { screenCards } from "/screens.js";
 
 const RANGES = { "24h": "24 hours", "7d": "7 days", "30d": "30 days", "90d": "90 days" };
 const PLATFORMS = { web: "Web", ios: "iOS", macos: "macOS", watchos: "watchOS", tvos: "tvOS", visionos: "visionOS", android: "Android" };
@@ -80,8 +81,12 @@ async function render() {
       if (turn === latest) freshness.textContent = "";
     } else {
       const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
-      const [data, live] = await Promise.all([get("/api/overview", { app, range, platform, tz }), get("/api/live", { app, platform })]);
-      content = known.lastEventAt ? product(apps, data, live) : [filters(apps, []), waiting(known)];
+      const [data, live, screens] = await Promise.all([
+        get("/api/overview", { app, range, platform, tz }),
+        get("/api/live", { app, platform }),
+        get("/api/screens", { app, range, platform, tz }),
+      ]);
+      content = known.lastEventAt ? product(apps, data, live, screens) : [filters(apps, []), waiting(known)];
       if (turn === latest) showFreshness(live.lastEventAt);
     }
     // A slower answer to an older question must not replace a newer one.
@@ -160,8 +165,8 @@ function filters(apps, platforms) {
   return row;
 }
 
-function product(apps, data, live) {
-  const { range } = view();
+function product(apps, data, live, screens) {
+  const { app, range } = view();
   const { current, previous, series, breakdowns } = data;
   const points = (key) => series.map((p) => ({ label: when(p.t), value: p[key] }));
   return [
@@ -175,6 +180,7 @@ function product(apps, data, live) {
     el("div", { class: "charts" },
       lineChart("Active users", "Users", points("users")),
       lineChart("Page and screen views", "Views", points("views"))),
+    ...(screens.length > 0 ? [screenCards(app, screens, PLATFORMS, render)] : []),
     el("div", { class: "lists" }, ...LISTS.filter(([id]) => breakdowns[id].length > 0).map(([id, title]) => list(id, title, breakdowns[id]))),
   ];
 }
