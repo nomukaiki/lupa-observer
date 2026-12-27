@@ -235,7 +235,7 @@ function checkPages(urls: string[], answers: (Answer | undefined)[], listed: Set
       return;
     }
     // A page that moved is judged at its new address, if that is in the list too. The home page always is.
-    const moved = answer.redirected && resolve(answer.url) !== url;
+    const moved = answer.status >= 300 || (answer.redirected && resolve(answer.url) !== url);
     if (moved && (answer.status >= 300 || url !== `${report.site}/`)) {
       if (listed.has(url)) issue("Redirects");
       return;

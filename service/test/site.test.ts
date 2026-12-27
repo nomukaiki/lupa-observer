@@ -114,7 +114,7 @@ test("links that lead away, and a home page that moves within the site", async (
     "/sign-in": { status: 303, headers: { Location: "https://accounts.example/" } },
   });
   const report = await checkSite(site, KEY);
-  assert.deepEqual(report.pages.map((p) => [p.title, p.issues.includes("Does not open")]), [["Welcome", false], ["", false]]);
+  assert.deepEqual(report.pages.map((p) => [p.title, p.issues.includes("No description"), p.issues.length > 0]), [["Welcome", true, true], ["", false, false]]);
   assert.ok(report.findings.some((f) => f.title === "Pages have no description"));
   assert.ok(!report.findings.some((f) => f.title === "Pages are hidden from search"));
 
