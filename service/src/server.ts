@@ -16,7 +16,9 @@ const PAGE_HEADERS = {
   "Content-Security-Policy": "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; form-action 'self'; base-uri 'none'; frame-ancestors 'none'",
   "Referrer-Policy": "same-origin",
   "X-Content-Type-Options": "nosniff",
-  "Cache-Control": "no-cache",
+  // Private keeps Cloudflare out: it would cache the scripts, and tell browsers to for 4 hours,
+  // so that a page could run an old script against a new server.
+  "Cache-Control": "private, no-cache",
 };
 
 class HttpError extends Error {

@@ -84,6 +84,9 @@ test("the dashboard and its data need the password", async (t) => {
   assert.equal(wrong.headers.get("location"), "/login?error=wrong");
   assert.equal(wrong.headers.get("set-cookie"), null);
 
+  const script = await fetch(`${base}/dashboard.js`);
+  assert.equal(script.headers.get("cache-control"), "private, no-cache", "a deploy shows at the next page load");
+
   const cookie = await signIn(base);
   assert.equal((await fetch(`${base}/api/apps`, { headers: { Cookie: cookie } })).status, 200);
   assert.equal((await fetch(base, { headers: { Cookie: cookie } })).status, 200);
