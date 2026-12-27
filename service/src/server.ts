@@ -47,6 +47,8 @@ export function createHandler(config: Config, store: Store): RequestListener {
     "/dashboard.js": page("dashboard.js", "text/javascript; charset=utf-8"),
     "/search.js": page("search.js", "text/javascript; charset=utf-8"),
     "/screens.js": page("screens.js", "text/javascript; charset=utf-8"),
+    "/setup.js": page("setup.js", "text/javascript; charset=utf-8"),
+    "/prompt.js": page("prompt.js", "text/javascript; charset=utf-8"),
     "/heat.js": page("heat.js", "text/javascript; charset=utf-8"),
     "/chart.js": page("chart.js", "text/javascript; charset=utf-8"),
     "/icon.svg": page("icon.svg", "image/svg+xml"),

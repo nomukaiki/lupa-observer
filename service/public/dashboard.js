@@ -1,6 +1,7 @@
 import { compact, el, lineChart } from "/chart.js";
 import { SEARCH_RANGES, searchView } from "/search.js";
 import { screenCards } from "/screens.js";
+import { openSetup, waiting } from "/setup.js";
 
 const RANGES = { "24h": "24 hours", "7d": "7 days", "30d": "30 days", "90d": "90 days" };
 const PLATFORMS = { web: "Web", ios: "iOS", macos: "macOS", watchos: "watchOS", tvos: "tvOS", visionos: "visionOS", android: "Android" };
@@ -102,10 +103,13 @@ async function render() {
   }
 }
 
-/** Swaps the content and keeps keyboard focus and opened tables across a refresh. */
+/** Swaps the content and, across a refresh of the same view, keeps keyboard focus and what was opened. */
 function replace(content) {
   const focused = document.activeElement?.id;
-  const open = [...main.querySelectorAll("details")].map((d) => d.open);
+  const { app, tab } = view();
+  const shown = `${app} ${tab}`;
+  const open = main.dataset.shown === shown ? [...main.querySelectorAll("details")].map((d) => d.open) : [];
+  main.dataset.shown = shown;
   main.replaceChildren(...content);
   main.querySelectorAll("details").forEach((d, i) => { d.open = open[i] ?? false; });
   if (focused) document.getElementById(focused)?.focus();
@@ -162,6 +166,9 @@ function filters(apps, platforms) {
     row.append(el("select", { id: "platform", "aria-label": "Platform", onchange: (e) => go({ platform: e.target.value }) },
       ...options([["", "All platforms"], ...platforms.map((p) => [p, PLATFORMS[p] ?? p])], platform)));
   }
+  const known = apps.find((a) => a.id === app);
+  // An app without data has the prompt on its page.
+  if (known?.lastEventAt) row.append(el("button", { id: "setup", type: "button", onclick: () => openSetup(known) }, "Setup prompt"));
   return row;
 }
 
@@ -222,15 +229,6 @@ function list(id, title, rows) {
         el("td", { class: "num" }, compact(r.users)),
         el("td", { class: "num" }, compact(r.events)));
     }))));
-}
-
-function waiting(app) {
-  const snippet = `<script defer src="${location.origin}/lupa.js" data-write-key="YOUR_WRITE_KEY"></script>`;
-  return el("section", { class: "card message" },
-    el("h2", {}, `Nothing from ${app.name} yet`),
-    el("p", {}, "On a website, add this before </head> with the app's write key. Events show up here within seconds."),
-    el("pre", {}, el("code", {}, snippet)),
-    el("p", {}, "For an iPhone, Watch or Mac app, add the Lupa Swift package. Both are described in the repository's sdk folder."));
 }
 
 function label(dimension, name) {
