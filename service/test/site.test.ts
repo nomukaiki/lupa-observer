@@ -107,6 +107,21 @@ test("a site cannot send the check anywhere else", async (t) => {
   assert.equal(sameSite("https://www.example.com/a", "https://example.com"), true);
 });
 
+test("links that lead away, and a home page that moves within the site", async (t) => {
+  const { site } = await website(t, {
+    "/": { status: 303, headers: { Location: "/welcome" } },
+    "/welcome": '<html><title>Welcome</title><meta name="robots" content="max-image-preview:none, index"><a href="/sign-in">Sign in</a>',
+    "/sign-in": { status: 303, headers: { Location: "https://accounts.example/" } },
+  });
+  const report = await checkSite(site, KEY);
+  assert.deepEqual(report.pages.map((p) => [p.title, p.issues.includes("Does not open")]), [["Welcome", false], ["", false]]);
+  assert.ok(report.findings.some((f) => f.title === "Pages have no description"));
+  assert.ok(!report.findings.some((f) => f.title === "Pages are hidden from search"));
+
+  const away = await website(t, { "/": { status: 301, headers: { Location: "https://elsewhere.example/" } } });
+  assert.match((await checkSite(away.site, KEY)).findings[0]!.detail, /leads to another site/);
+});
+
 test("reads a page's head as browsers do", () => {
   const facts = parsePage(`<html lang=pt><title>
     A &amp; B &#8211; C</title><!-- <meta name="robots" content="noindex"> --><script>"<meta name='robots' content='noindex'>"</script>

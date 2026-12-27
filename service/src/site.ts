@@ -59,7 +59,7 @@ export interface SiteReport {
 
 interface Answer {
   status: number;
-  /** Where the redirects ended. */
+  /** Where the redirects ended. A 3xx status means the next one leaves the site. */
   url: string;
   redirected: boolean;
   headers: Headers;
@@ -91,12 +91,14 @@ export async function checkSite(address: string, indexNowKey: string): Promise<S
     report.findings.push({ level, title, detail, ...(pages && { pages: pages.slice(0, 5), count: pages.length }) });
   };
 
-  if (!home || home.status >= 400) {
+  if (!home || home.status >= 300) {
     const refused = home && [401, 403, 429].includes(home.status);
     find("problem", refused ? "The site turned Lupa's check away" : "The site does not answer",
       refused
         ? `It answered ${home.status}. A firewall or bot protection may do that to search engines too: check there that known crawlers get in.`
-        : home ? `The home page answered ${home.status}.` : "There was no answer in time, or it redirects to another site.");
+        : !home ? "There was no answer in time."
+          : home.status < 400 ? "Its address leads to another site. If that is the one you mean, use its address in the settings."
+            : `The home page answered ${home.status}.`);
     return report;
   }
   report.reached = true;
@@ -136,7 +138,7 @@ export async function checkSite(address: string, indexNowKey: string): Promise<S
   const googlebot = (url: string) => isAllowed(robots, ["Googlebot"], pathOf(url));
   find("problem", "The sitemap lists pages that robots.txt blocks", "Google may not read them. Take them out of the sitemap, or allow them.", listed.filter((u) => !googlebot(u)));
   const assets = homePage.assets.map((href) => resolve(href, home.url)).filter((u) => u !== undefined && sameSite(u, site)) as string[];
-  find("warning", "robots.txt blocks styles or scripts", "Google draws a page to understand it, and needs these files.", assets.filter((u) => !googlebot(u)));
+  find("warning", "robots.txt blocks styles or scripts", "Google draws a page to understand it, and needs these files.", googlebot(`${site}/`) ? assets.filter((u) => !googlebot(u)) : []);
 
   await checkAddresses(site, homePage.canonical, get, deadline, find);
   const keyFile = await get(report.indexNow.file, 1024);
@@ -154,6 +156,10 @@ function readRobots(file: Answer | undefined, report: SiteReport, find: Find): R
   report.robots.status = file?.status ?? 0;
   if (!file || file.status >= 500 || file.status === 429) {
     find("problem", "robots.txt cannot be read", `${file ? `It answered ${file.status}` : "It did not answer"}. Google stops reading a site while that lasts.`);
+    return NO_ROBOTS;
+  }
+  if (file.status >= 300 && file.status < 400) {
+    find("warning", "robots.txt leads to another site", "Lupa does not follow it there, so the rules below may be wrong.");
     return NO_ROBOTS;
   }
   if (file.status >= 400) {
@@ -228,8 +234,9 @@ function checkPages(urls: string[], answers: (Answer | undefined)[], listed: Set
       issue("Does not open");
       return;
     }
-    // A page that moved is judged at its new address, if that is in the list too.
-    if (answer.redirected && resolve(answer.url) !== url) {
+    // A page that moved is judged at its new address, if that is in the list too. The home page always is.
+    const moved = answer.redirected && resolve(answer.url) !== url;
+    if (moved && (answer.status >= 300 || url !== `${report.site}/`)) {
       if (listed.has(url)) issue("Redirects");
       return;
     }
@@ -239,7 +246,7 @@ function checkPages(urls: string[], answers: (Answer | undefined)[], listed: Set
     row.title = page.title;
     row.description = page.description;
     const rules = `${page.robots},${headerRules(answer.headers.get("x-robots-tag") ?? "")}`.toLowerCase();
-    if (/\b(noindex|none)\b(?!:)/.test(rules)) {
+    if (/(^|[\s,])(googlebot:\s*)?(noindex|none)\s*(,|$)/.test(rules)) {
       if (listed.has(url) || url === `${report.site}/`) issue("Hidden from search");
       return;
     }
@@ -327,7 +334,9 @@ async function read(start: string, site: string, limit: number, deadline: AbortS
       const location = response.headers.get("location");
       if (response.status >= 300 && response.status < 400 && location) {
         await response.body?.cancel();
-        url = new URL(location, url).href;
+        const next = new URL(location, url).href;
+        if (!sameSite(next, site)) return { status: response.status, url, redirected: true, headers: response.headers, body: "", truncated: false };
+        url = next;
         continue;
       }
       return { status: response.status, url, redirected: hops > 0, headers: response.headers, ...(await readText(response, limit)) };
