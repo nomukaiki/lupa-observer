@@ -18,6 +18,7 @@ const LIVE_MS = 10_000;
 const OVERVIEW_MS = 60_000;
 
 const main = document.getElementById("main");
+const nav = document.getElementById("nav");
 const freshness = document.getElementById("freshness");
 
 const LOGIN_ERRORS = {
@@ -40,7 +41,7 @@ async function start() {
   window.addEventListener("popstate", render);
   await render();
   setInterval(() => document.visibilityState === "visible" && refreshLive(), LIVE_MS);
-  setInterval(() => document.visibilityState === "visible" && !view().tab && render(), OVERVIEW_MS);
+  setInterval(() => document.visibilityState === "visible" && (view().tab ? refreshNav() : render()), OVERVIEW_MS);
 }
 
 function view() {
@@ -50,9 +51,12 @@ function view() {
 }
 
 function go(change) {
-  const next = Object.entries({ ...view(), ...change }).filter(([, value]) => value);
-  history.pushState(null, "", `?${new URLSearchParams(next)}`);
+  history.pushState(null, "", address(change));
   render();
+}
+
+function address(change) {
+  return `?${new URLSearchParams(Object.entries({ ...view(), ...change }).filter(([, value]) => value))}`;
 }
 
 async function get(path, params = {}, method = "GET") {
@@ -70,14 +74,16 @@ async function render() {
   const turn = ++latest;
   const { app, range, platform, tab } = view();
   main.classList.add("loading");
+  drawNav(); // Shows the choice at once; the numbers follow.
   try {
     const apps = await get("/api/apps");
+    if (turn === latest) drawNav(apps);
     const known = apps.find((a) => a.id === app);
     let content;
     if (!known) {
       content = home(apps);
     } else if (tab && known.site) {
-      content = [filters(apps, []), ...(await searchView({ app, range: searchRange(range), get, when, ago, refresh: render }))];
+      content = [filters(known, []), ...(await searchView({ app, range: searchRange(range), get, when, ago, refresh: render }))];
       if (turn === latest) freshness.textContent = "";
     } else {
       const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
@@ -86,7 +92,7 @@ async function render() {
         get("/api/live", { app, platform }),
         get("/api/screens", { app, range, platform, tz }),
       ]);
-      content = known.lastEventAt ? product(known, apps, data, live, screens) : [filters(apps, []), waiting(known)];
+      content = known.lastEventAt ? product(known, data, live, screens) : [filters(known, []), waiting(known)];
       if (turn === latest) showFreshness(live.lastEventAt);
     }
     // A slower answer to an older question must not replace a newer one.
@@ -125,6 +131,57 @@ async function refreshLive() {
   }
 }
 
+let listed = [];
+let shown;
+/** The list of apps, beside the page or, on a narrow screen, in a row above it. */
+function drawNav(apps = listed) {
+  listed = apps;
+  if (apps.length === 0) return;
+  const { app } = view();
+  const focused = nav.contains(document.activeElement) ? document.activeElement.id : "";
+  const { scrollLeft, scrollTop } = nav;
+  const known = apps.some((a) => a.id === app);
+  nav.replaceChildren(el("ul", {},
+    el("li", {}, navLink("", "All apps", 0, !known)),
+    ...apps.map((a) => el("li", {}, navLink(a.id, a.name, a.activeNow, a.id === app)))));
+  nav.scrollTo(scrollLeft, scrollTop);
+  if (focused) document.getElementById(focused)?.focus({ preventScroll: true });
+  if (shown === app) return;
+  shown = app;
+  // Only the list scrolls: scrollIntoView would move the page as well.
+  const box = nav.getBoundingClientRect();
+  const link = nav.querySelector("[aria-current]").getBoundingClientRect();
+  if (link.left < box.left || link.right > box.right) nav.scrollLeft += link.left - box.left - (box.width - link.width) / 2;
+  if (link.top < box.top || link.bottom > box.bottom) nav.scrollTop += link.top - box.top - (box.height - link.height) / 2;
+}
+
+function navLink(id, name, activeNow, current) {
+  const change = { app: id, platform: "", ...(id ? {} : { tab: "" }) };
+  return el("a", {
+    id: `nav-${id}`,
+    href: address(change),
+    title: name,
+    "aria-current": current && "page",
+    onclick: (e) => {
+      if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return; // A new tab or window.
+      e.preventDefault();
+      go(change);
+      window.scrollTo(0, 0);
+    },
+  }, el("span", { class: "name" }, name),
+  ...(activeNow > 0 ? [el("span", { class: "active", title: "Active in last 5 minutes" }, compact(activeNow), el("span", { class: "unseen" }, " active now"))] : []));
+}
+
+async function refreshNav() {
+  const turn = latest;
+  try {
+    const apps = await get("/api/apps");
+    if (turn === latest) drawNav(apps);
+  } catch {
+    // The next refresh tries again.
+  }
+}
+
 function showFreshness(lastEventAt) {
   freshness.textContent = lastEventAt ? `Last event ${ago(lastEventAt)}` : "No events yet";
 }
@@ -137,7 +194,7 @@ function home(apps) {
       el("td", { class: "num" }, a.lastEventAt ? ago(a.lastEventAt) : "Never")));
   const head = ["App", "Active now", "Users, 7 days", "Events, 7 days", "Last event"];
   return [
-    el("h1", { class: "filters" }, "Your apps"),
+    el("h1", { class: "title" }, "All apps"),
     el("section", { class: "card scroll" }, el("table", {},
       el("thead", {}, el("tr", {}, ...head.map((h, i) => el("th", { scope: "col", class: i ? "num" : "" }, h)))),
       el("tbody", {}, ...rows))),
@@ -147,16 +204,17 @@ function home(apps) {
 /** Search engines count in days, a few of them behind. */
 const searchRange = (range) => (Object.hasOwn(SEARCH_RANGES, range) ? range : "30d");
 
-function filters(apps, platforms) {
-  const { app, platform, tab } = view();
-  const searching = Boolean(tab && apps.find((a) => a.id === app)?.site);
+/** The app's name and what to show of it. */
+function filters(known, platforms) {
+  const { platform, tab } = view();
+  const searching = Boolean(tab && known.site);
   const range = searching ? searchRange(view().range) : view().range;
   const segments = (label, entries, selected, prefix, change) => el("div", { class: "segments", role: "group", "aria-label": label },
     ...entries.map(([id, text]) => el("button", { id: `${prefix}-${id || "usage"}`, type: "button", "aria-pressed": String(id === selected), onclick: () => go(change(id)) }, text)));
   const options = (entries, selected) => entries.map(([value, label]) => el("option", { value, selected: value === selected }, label));
   const row = el("div", { class: "filters" },
-    el("select", { id: "app", "aria-label": "App", onchange: (e) => go({ app: e.target.value, platform: "" }) }, ...options(apps.map((a) => [a.id, a.name]), app)),
-    ...(apps.find((a) => a.id === app)?.site ? [segments("View", [["", "Usage"], ["search", "Search"]], searching ? "search" : "", "tab", (id) => ({ tab: id }))] : []),
+    el("h1", {}, known.name),
+    ...(known.site ? [segments("View", [["", "Usage"], ["search", "Search"]], searching ? "search" : "", "tab", (id) => ({ tab: id }))] : []),
     segments("Period", Object.entries(searching ? SEARCH_RANGES : RANGES), range, "range", (id) => ({ range: id })));
   if (platforms.length > 1) {
     row.append(el("select", { id: "platform", "aria-label": "Platform", onchange: (e) => go({ platform: e.target.value }) },
@@ -165,12 +223,12 @@ function filters(apps, platforms) {
   return row;
 }
 
-function product(known, apps, data, live, screens) {
-  const { app, range } = view();
+function product(known, data, live, screens) {
+  const { range } = view();
   const { current, previous, series, breakdowns } = data;
   const points = (key) => series.map((p) => ({ label: when(p.t), value: p[key] }));
   return [
-    filters(apps, data.platforms),
+    filters(known, data.platforms),
     el("div", { class: "tiles" },
       liveTile(live),
       tile("Active users", current.users, previous.users, range),

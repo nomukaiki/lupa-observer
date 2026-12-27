@@ -7,6 +7,8 @@
   --grid: #e7e7e7;
   --axis: #c2c2c2;
   --border: rgba(11, 11, 11, 0.1);
+  --hover: rgba(11, 11, 11, 0.04);
+  --selected: rgba(11, 11, 11, 0.08);
   --series: #257de0;
   --action: #2370cd;
   --good: #006c10;
@@ -23,6 +25,8 @@
     --grid: #303030;
     --axis: #474747;
     --border: rgba(255, 255, 255, 0.1);
+    --hover: rgba(255, 255, 255, 0.06);
+    --selected: rgba(255, 255, 255, 0.12);
     --series: #338ced;
     --good: #53c556;
     --bad: #f07b7c;
@@ -38,9 +42,9 @@ body {
   color: var(--ink);
   font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif;
 }
-header, main { max-width: 1120px; margin: 0 auto; padding: 0 20px; }
+header, .layout { max-width: 1340px; margin: 0 auto; padding: 0 20px; }
 header { display: flex; align-items: center; justify-content: space-between; height: 60px; }
-main { padding-bottom: 48px; }
+.layout { display: grid; grid-template-columns: 200px minmax(0, 1fr); gap: 28px; align-items: start; padding-bottom: 48px; }
 main.loading { opacity: 0.55; }
 h1, h2 { margin: 0; font-weight: 600; text-wrap: balance; }
 h1 { font-size: 22px; }
@@ -48,6 +52,27 @@ h2 { font-size: 14px; }
 a { color: inherit; }
 .brand { display: flex; align-items: center; gap: 8px; font-size: 17px; font-weight: 600; text-decoration: none; }
 .muted { color: var(--ink-2); }
+.unseen { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
+nav { position: sticky; top: 0; max-height: 100vh; margin: 0 0 0 -10px; overflow-y: auto; }
+nav ul { list-style: none; display: grid; gap: 2px; margin: 0; padding: 0 0 12px; }
+nav a {
+  display: flex; align-items: center; gap: 10px; min-height: 36px; padding: 0 10px;
+  border-radius: 7px; color: var(--ink-2); text-decoration: none;
+}
+nav a:hover { color: var(--ink); background: var(--hover); }
+nav a[aria-current] { color: var(--ink); background: var(--selected); font-weight: 600; }
+nav a:focus-visible { outline-offset: -2px; }
+nav .name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+nav .active { position: relative; display: flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 400; font-variant-numeric: tabular-nums; }
+nav .active::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--good); }
+@media (max-width: 900px) {
+  .layout { grid-template-columns: minmax(0, 1fr); gap: 16px; }
+  nav { z-index: 1; margin: 0 -20px; overflow: auto hidden; scrollbar-width: none; background: var(--page); }
+  nav ul { display: flex; gap: 4px; width: max-content; padding: 6px 10px; }
+  nav a { min-height: 40px; }
+  nav .name { max-width: 220px; }
+}
 body > footer { margin: 0 20px 24px; text-align: center; font-size: 12px; color: var(--ink-2); }
 body > footer a { color: inherit; text-decoration: none; }
 body > footer a:hover { text-decoration: underline; }
@@ -60,7 +85,9 @@ select, input, button {
 button { cursor: pointer; }
 :focus-visible { outline: 2px solid var(--series); outline-offset: 2px; }
 
+.title { margin: 2px 0 12px; }
 .filters { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-bottom: 16px; }
+.filters h1 { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
 .segments { display: flex; border: 1px solid var(--axis); border-radius: 7px; overflow: hidden; }
 .segments button { border: 0; border-radius: 0; min-height: 34px; }
 .segments button + button { border-left: 1px solid var(--axis); }
