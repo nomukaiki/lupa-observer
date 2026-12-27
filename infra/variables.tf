@@ -4,15 +4,9 @@ variable "project_id" {
 }
 
 variable "region" {
-  description = "Region for everything. europe-west1 (Belgium) because Cloud Run domain mappings are not offered in London."
+  description = "Region for everything. europe-west1 (Belgium)."
   type        = string
   default     = "europe-west1"
-}
-
-variable "domain" {
-  description = "Custom domain, e.g. \"lupa.observer\": the collector on ingest.<domain>, the dashboard on app.<domain>. Verify it in Google Search Console first. Empty keeps the *.run.app URL."
-  type        = string
-  default     = ""
 }
 
 variable "apps" {

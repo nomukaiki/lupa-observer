@@ -61,6 +61,10 @@ resource "google_cloud_run_v2_service" "lupa" {
         value = "lupa"
       }
       env {
+        name  = "LUPA_COUNTRY_HEADER"
+        value = "x-visitor-country" # set by the Worker in cloudflare/
+      }
+      env {
         name = "LUPA_APPS"
         value = jsonencode([for id, app in var.apps : {
           id       = id
@@ -99,7 +103,7 @@ resource "google_cloud_run_v2_service" "lupa" {
         period_seconds    = 5
         failure_threshold = 40
         http_get {
-          path = "/healthz"
+          path = "/health"
         }
       }
     }
@@ -110,20 +114,4 @@ resource "google_cloud_run_v2_service" "lupa" {
     google_compute_firewall.clickhouse,
     google_secret_manager_secret_iam_member.run,
   ]
-}
-
-# Google-managed certificates. Needs the domain verified in Search Console by
-# the account running Terraform, and a CNAME per host to ghs.googlehosted.com.
-resource "google_cloud_run_domain_mapping" "lupa" {
-  for_each = local.domains
-  name     = each.key
-  location = var.region
-
-  metadata {
-    namespace = var.project_id
-  }
-
-  spec {
-    route_name = google_cloud_run_v2_service.lupa.name
-  }
 }

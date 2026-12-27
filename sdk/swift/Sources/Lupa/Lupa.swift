@@ -4,7 +4,7 @@ import Foundation
 ///
 /// Start it once, early, and call the rest from anywhere and any thread:
 ///
-///     Lupa.start(writeKey: "lw_...", endpoint: URL(string: "https://ingest.lupa.observer")!)
+///     Lupa.start(writeKey: "lw_...", endpoint: URL(string: "https://lupa.observer")!)
 ///     Lupa.screen("Trips")
 ///     Lupa.track("trip_added", ["from": "LST", "stops": 3])
 ///

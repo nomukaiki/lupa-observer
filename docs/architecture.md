@@ -62,7 +62,7 @@ A `track` event without a `page`, as the Swift SDK sends them, counts for the la
 
 ## Privacy
 
-- The IP address is never stored. The country comes from the `CF-IPCountry` header that Cloudflare adds (`LUPA_COUNTRY_HEADER` names another), so without a proxy in front there is no country, and a client could make one up. The host's own request logs may still hold IP addresses for a while: Cloud Run's do.
+- The IP address is never stored. The country comes from the `CF-IPCountry` header that Cloudflare adds (`LUPA_COUNTRY_HEADER` names another; the Worker in `infra/cloudflare` sends `X-Visitor-Country`), so without a proxy in front there is no country, and a client could make one up. The host's own request logs may still hold IP addresses for a while: Cloud Run's do.
 - The web SDK sends the path of a page, never its query string, and only the host of the page that linked to it.
 - Browser and system are stored as families ("Safari", "iOS"), not as the full user agent.
 - The SDKs keep a random id on the device but set no cookies. In the EU and UK that id needs consent just as a cookie does: use `requireConsent`, or `persistence: "memory"` on the web.

@@ -2,7 +2,7 @@
 
 Lupa is an analytics platform that collects usage data from applications and services and turns it into clear, useful information.
 
-Website: [lupa.observer](https://lupa.observer) (planned)
+Website: [lupa.observer](https://lupa.observer)
 
 | Folder | What it is |
 |--------|------------|

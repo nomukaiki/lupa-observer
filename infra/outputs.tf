@@ -3,11 +3,6 @@ output "url" {
   value       = google_cloud_run_v2_service.lupa.uri
 }
 
-output "domains" {
-  description = "Custom domains; each needs a CNAME to ghs.googlehosted.com."
-  value       = local.domains
-}
-
 output "write_keys" {
   description = "The key each app's SDK sends."
   value       = { for id, key in random_id.write_key : id => key.hex }

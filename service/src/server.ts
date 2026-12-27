@@ -118,9 +118,9 @@ export function createHandler(config: Config, store: Store): RequestListener {
   async function googleLogin(req: IncomingMessage, res: ServerResponse, url: URL): Promise<void> {
     if (!google) throw new HttpError(404, "Not found");
     const secure = isSecure(req);
-    // The address the browser used, so a new domain only has to be added to the OAuth client.
+    // The address the browser used (the proxy in front passes it on), so a new domain only has to be added to the OAuth client.
     // Google refuses any address that is not listed there.
-    const redirectUri = `${secure ? "https" : "http"}://${req.headers.host}${CALLBACK_PATH}`;
+    const redirectUri = `${secure ? "https" : "http"}://${req.headers["x-forwarded-host"] ?? req.headers.host}${CALLBACK_PATH}`;
     if (url.pathname !== CALLBACK_PATH) {
       const { location, cookie } = begin(google, redirectUri, secure);
       res.writeHead(303, { Location: location, "Set-Cookie": cookie, "Cache-Control": "no-store" }).end();
@@ -187,7 +187,8 @@ export function createHandler(config: Config, store: Store): RequestListener {
     const changesPicture = path === "/api/picture" && (req.method === "PUT" || req.method === "DELETE");
     if (req.method !== "GET" && req.method !== "HEAD" && !changesPicture) throw new HttpError(405, "Method not allowed");
 
-    if (path === "/healthz") return send(res, 200, { ok: true });
+    // Not /healthz: Cloud Run reserves some paths ending in "z" and answers them itself.
+    if (path === "/health") return send(res, 200, { ok: true });
     if (path === "/lupa.js" && webSdk) {
       res.writeHead(200, {
         "Content-Type": "text/javascript; charset=utf-8",
