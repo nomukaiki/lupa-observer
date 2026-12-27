@@ -99,3 +99,19 @@ test("app configuration mistakes stop the start", () => {
   assert.throws(() => parseApps(JSON.stringify([app, { ...app, id: "b" }])), /repeats/);
   assert.throws(() => parseApps(JSON.stringify([{ ...app, origins: ["example.com"] }])), /origins/);
 });
+
+test("pictures need a sign-in, a known app and a JPEG", async (t) => {
+  const base = await serve(t, memoryStore());
+  const address = `${base}/api/picture?app=ios&platform=ios&page=Trips`;
+  const jpeg = new Uint8Array([0xff, 0xd8, 0xff, 0xe0]);
+  assert.equal((await fetch(address, { method: "PUT", body: jpeg })).status, 401);
+  const headers = { Cookie: await signIn(base) };
+  const put = async (url: string, body: string | Uint8Array) => (await fetch(url, { method: "PUT", body, headers })).status;
+  assert.equal(await put(address, jpeg), 200);
+  assert.equal(await put(address, "<svg onload='alert(1)'/>"), 415);
+  assert.equal(await put(address, new Uint8Array(1024 * 1024 + 1)), 413);
+  assert.equal(await put(address.replace("app=ios", "app=other"), jpeg), 404);
+  assert.equal(await put(`${base}/api/picture?app=ios&platform=ios`, jpeg), 400);
+  assert.equal((await fetch(address, { headers })).status, 404);
+  assert.equal(await put(`${base}/api/overview?app=ios`, jpeg), 405);
+});

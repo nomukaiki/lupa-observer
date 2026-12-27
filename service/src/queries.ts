@@ -1,5 +1,6 @@
 import type { Params, Store } from "./clickhouse.ts";
 import type { AppConfig } from "./config.ts";
+import { listPictures } from "./pictures.ts";
 
 export const RANGES = { "24h": 1, "7d": 7, "30d": 30, "90d": 90 } as const;
 export type Range = keyof typeof RANGES;
@@ -58,6 +59,17 @@ export interface AppSummary {
   lastEventAt: number | null;
 }
 
+/** One screen or page on one platform, and what people do while it is showing. */
+export interface Screen {
+  page: string;
+  platform: string;
+  users: number;
+  views: number;
+  actions: Row[];
+  /** When its picture was stored; null without one. */
+  picture: number | null;
+}
+
 /** What each breakdown groups by, and which events it counts. */
 const DIMENSIONS = {
   event: { column: "event_name", where: "event_type = 'track'" },
@@ -72,6 +84,8 @@ const DIMENSIONS = {
 export type Dimension = keyof typeof DIMENSIONS;
 
 const TOP = 10;
+const TOP_SCREENS = 12;
+const TOP_ACTIONS = 3;
 
 /**
  * Events with a `person`: the user id where the app gave one, also for what the
@@ -171,6 +185,51 @@ export async function overview(store: Store, filter: Filter): Promise<Overview> 
     platforms: platforms.map((r) => r.platform),
     breakdowns: Object.fromEntries(dimensions.map((d, i) => [d, rows[i]!])) as Record<Dimension, Row[]>,
   };
+}
+
+/** The most used screens, each with its most used actions and its picture. */
+export async function screens(store: Store, filter: Filter): Promise<Screen[]> {
+  const params: Params = {
+    workspace: filter.workspace,
+    app: filter.app,
+    platform: filter.platform,
+    tz: filter.timezone,
+    days: RANGES[filter.range],
+  };
+  const { since } = period(filter.range);
+  const top = `
+    top AS (
+      SELECT page, platform, uniqExact(person) AS users, count() AS views
+      FROM e WHERE event_time >= ${since} AND event_type IN ('page', 'screen') AND page != ''
+      GROUP BY page, platform ORDER BY users DESC, views DESC, page, platform LIMIT ${TOP_SCREENS}
+    )`;
+  const [found, actions, pictures] = await Promise.all([
+    store.query<Omit<Screen, "actions" | "picture">>(`WITH ${PEOPLE}, ${top} SELECT * FROM top ORDER BY users DESC, views DESC, page, platform`, params),
+    // The Swift SDK does not say on which screen something was done, so that is
+    // the last one shown before it in the same session. It sends app_open by itself.
+    store.query<Row & { page: string; platform: string }>(
+      `WITH ${PEOPLE}, ${top},
+       placed AS (
+         SELECT platform, person, event_type, event_name,
+                if(page != '', page, anyLastIf(page, event_type IN ('page', 'screen')) OVER (
+                  PARTITION BY platform, anonymous_id, session_id ORDER BY event_time
+                  ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW)) AS shown
+         FROM e WHERE event_time >= ${since}
+       )
+       SELECT shown AS page, platform, event_name AS name, uniqExact(person) AS users, count() AS events
+       FROM placed WHERE event_type = 'track' AND event_name != 'app_open' AND (shown, platform) IN (SELECT page, platform FROM top)
+       GROUP BY shown, platform, name ORDER BY users DESC, events DESC, name
+       LIMIT ${TOP_ACTIONS} BY shown, platform`,
+      params,
+    ),
+    listPictures(store, filter.workspace, filter.app),
+  ]);
+  const same = (a: { page: string; platform: string }) => (b: { page: string; platform: string }) => a.page === b.page && a.platform === b.platform;
+  return found.map((screen) => ({
+    ...screen,
+    actions: actions.filter(same(screen)).map(({ name, users, events }) => ({ name, users, events })),
+    picture: pictures.find(same(screen))?.version ?? null,
+  }));
 }
 
 export async function live(store: Store, filter: Pick<Filter, "workspace" | "app" | "platform">): Promise<Live> {

@@ -3,8 +3,8 @@ import assert from "node:assert/strict";
 import { before, test } from "node:test";
 import { ClickHouse } from "../../src/clickhouse.ts";
 import { migrate } from "../../src/migrate.ts";
-import { apps, live, overview, type Filter } from "../../src/queries.ts";
-import { batch, event, post, serve, testConfig } from "../helpers.ts";
+import { apps, live, overview, screens, type Filter } from "../../src/queries.ts";
+import { batch, event, post, serve, signIn, testConfig } from "../helpers.ts";
 
 const config = testConfig({
   workspace: `test-${crypto.randomUUID()}`,
@@ -74,4 +74,45 @@ test("an app that never sent anything has zeros, not an error", async () => {
 test("names from outside cannot change a query", async () => {
   const hostile = { ...filter, platform: "' OR 1=1 --" };
   assert.equal((await overview(db, hostile)).current.events, 0);
+});
+
+test("a screen has its numbers, what was done on it, and its picture", async (t) => {
+  const own = { ...config, workspace: `test-${crypto.randomUUID()}` };
+  const mine = { ...filter, workspace: own.workspace };
+  const base = await serve(t, db, own);
+  const at = (secondsAgo: number) => new Date(Date.now() - secondsAgo * 1000).toISOString();
+  const show = (page: string, secondsAgo: number) => event({ type: "screen", name: "screen_view", page, timestamp: at(secondsAgo) });
+  // Apps send no screen with an action; websites do.
+  await post(base, batch([
+    event({ name: "too_early", timestamp: at(60) }),
+    show("Trips", 50), event({ name: "trip_added", timestamp: at(40) }),
+    show("Settings", 30), event({ name: "theme_changed", timestamp: at(20) }), event({ name: "app_open", timestamp: at(15) }),
+    show("Trips", 10),
+  ]));
+  await post(base, batch([show("Trips", 45)], { context: { platform: "watchos" } }));
+  await post(base, batch([event({ name: "clicked", page: "Trips", timestamp: at(5), session_id: "other" })]));
+
+  const headers = { Cookie: await signIn(base) };
+  const address = `${base}/api/picture?${new URLSearchParams({ app: "ios", platform: "ios", page: "Trips" })}`;
+  const jpeg = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x80]);
+  assert.equal((await fetch(address, { method: "PUT", body: jpeg, headers })).status, 200);
+
+  const [trips, ...rest] = await screens(db, mine);
+  assert.deepEqual({ ...trips, picture: null }, {
+    page: "Trips", platform: "ios", users: 1, views: 2, picture: null,
+    actions: [{ name: "clicked", users: 1, events: 1 }, { name: "trip_added", users: 1, events: 1 }],
+  });
+  assert.ok(trips!.picture! > Date.now() - 60_000);
+  assert.deepEqual(rest, [
+    { page: "Settings", platform: "ios", users: 1, views: 1, actions: [{ name: "theme_changed", users: 1, events: 1 }], picture: null },
+    { page: "Trips", platform: "watchos", users: 1, views: 1, actions: [], picture: null },
+  ]);
+
+  const stored = await fetch(address, { headers });
+  assert.equal(stored.headers.get("content-type"), "image/jpeg");
+  assert.deepEqual(Buffer.from(await stored.arrayBuffer()), jpeg);
+
+  assert.equal((await fetch(address, { method: "DELETE", headers })).status, 200);
+  assert.equal((await fetch(address, { headers })).status, 404);
+  assert.equal((await screens(db, mine))[0]!.picture, null);
 });

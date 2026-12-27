@@ -18,6 +18,8 @@ One service does all of it, and one ClickHouse table holds the events. The servi
 | TypeScript on plain Node 22, no runtime dependencies | Same language as the web SDK; nothing to compile, patch or audit |
 | No Postgres yet: apps are a setting | A handful of our own apps does not need sign-up or an admin screen |
 | No queue in front of ClickHouse | A request is acknowledged only once ClickHouse has written it; until then the SDKs keep the events and send again |
+| The owner adds the pictures of screens in the dashboard; the SDKs never take any | A capture of a real screen can hold personal data, and would change what apps must declare |
+| Pictures live in ClickHouse, in a small table of their own | A few hundred KB per screen does not need a bucket, and the disk snapshots cover them |
 | Google sign-in with a list of addresses in the settings; a shared password only where Google is not set up | No accounts or passwords to keep. The list is checked on every request, so taking someone off it signs them out |
 
 ## An event's way in
@@ -52,12 +54,19 @@ One service does all of it, and one ClickHouse table holds the events. The servi
 - **People.** Once an anonymous id is seen with a user id, all its events count as that user, including those from before signing in.
 - **Tenants.** `workspace_id` comes first in the sorting key and is in every query. There is one workspace today.
 
+## Screens
+
+The dashboard shows each screen or page with its picture, its numbers and what people do on it. A picture belongs to an app, a platform and the name sent as `page`, so it goes missing when a screen is renamed. The browser shrinks it to a JPEG of at most 1,600 pixels before sending it.
+
+A `track` event without a `page`, as the Swift SDK sends them, counts for the last screen shown before it in the same session.
+
 ## Privacy
 
 - The IP address is never stored. The country comes from the `CF-IPCountry` header that Cloudflare adds (`LUPA_COUNTRY_HEADER` names another), so without a proxy in front there is no country, and a client could make one up. The host's own request logs may still hold IP addresses for a while: Cloud Run's do.
 - The web SDK sends the path of a page, never its query string, and only the host of the page that linked to it.
 - Browser and system are stored as families ("Safari", "iOS"), not as the full user agent.
 - The SDKs keep a random id on the device but set no cookies. In the EU and UK that id needs consent just as a cookie does: use `requireConsent`, or `persistence: "memory"` on the web.
+- The pictures of screens are the ones you add. Take them with made-up data: everyone who can sign in sees them.
 - Both SDKs have `optOut()`, which also deletes what is on the device.
 
 ## Next

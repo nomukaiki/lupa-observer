@@ -57,3 +57,5 @@ Apps are listed in the `LUPA_APPS` setting, as JSON:
 - `writeKey` is any unique text of 8 characters or more, for example `lw_$(openssl rand -hex 12)`. It ends up in the page or the app, so it names the app and is not a secret.
 - `origins` limits a website's key to that website. Leave it out for native apps.
 - One product on several platforms can share one entry: the dashboard has a platform filter.
+
+Once an app has sent views, its dashboard lists its screens. Drop a screenshot on each to see it beside its numbers.
