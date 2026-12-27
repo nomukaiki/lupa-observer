@@ -26,7 +26,7 @@ cp service/.env.example service/.env
 npm run dev -w service
 ```
 
-Open http://localhost:8080 and sign in with the password in `service/.env`. To fill it with invented visits:
+Open http://localhost:8080 and sign in with the password in `service/.env`. [infra/README.md](infra/README.md#sign-in-with-google) says how to sign in with Google instead. To fill it with invented visits:
 
 ```bash
 npm run seed -w service

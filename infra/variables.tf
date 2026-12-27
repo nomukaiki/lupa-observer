@@ -28,6 +28,35 @@ variable "apps" {
   }
 }
 
+variable "google_client_id" {
+  description = "OAuth client for signing in to the dashboard with Google (see README.md). Empty keeps the generated password."
+  type        = string
+  default     = ""
+}
+
+variable "google_client_secret" {
+  description = "Secret of that OAuth client."
+  type        = string
+  default     = ""
+  sensitive   = true
+
+  validation {
+    condition     = (var.google_client_id == "") == (var.google_client_secret == "")
+    error_message = "Set google_client_id and google_client_secret together."
+  }
+}
+
+variable "allowed_emails" {
+  description = "Google accounts that may open the dashboard: Gmail or Google Workspace addresses."
+  type        = list(string)
+  default     = []
+
+  validation {
+    condition     = (var.google_client_id == "") == (length(var.allowed_emails) == 0)
+    error_message = "Set allowed_emails together with google_client_id."
+  }
+}
+
 variable "image_tag" {
   description = "Tag of the Lupa image in Artifact Registry. deploy.sh builds the image and passes this."
   type        = string

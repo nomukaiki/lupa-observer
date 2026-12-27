@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
+import { GOOGLE_AUTH_URL, GOOGLE_TOKEN_URL } from "./google.ts";
 
 /** One product on one platform or site, with the key its SDK sends. */
 export interface AppConfig {
@@ -10,12 +11,23 @@ export interface AppConfig {
   origins: string[];
 }
 
+/** Google sign-in for the dashboard, open only to the listed addresses. */
+export interface GoogleConfig {
+  clientId: string;
+  clientSecret: string;
+  /** Lowercase. */
+  allowedEmails: string[];
+  authUrl: string;
+  tokenUrl: string;
+}
+
 export interface Config {
   port: number;
   workspace: string;
   apps: AppConfig[];
   clickhouse: { url: string; user: string; password: string; database: string };
-  dashboardPassword: string;
+  /** How people get into the dashboard: Google when it is set up, or else the shared password. */
+  signIn: { google: GoogleConfig } | { password: string };
   sessionKey: string;
   /** Request header holding the visitor's two-letter country, set by the proxy in front of Lupa. */
   countryHeader: string;
@@ -31,8 +43,6 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     if (!value) throw new Error(`${name} is not set`);
     return value;
   };
-  const dashboardPassword = required("DASHBOARD_PASSWORD");
-  if (dashboardPassword.length < 12) throw new Error("DASHBOARD_PASSWORD must be at least 12 characters");
   const sessionKey = required("SESSION_KEY");
   if (sessionKey.length < 32) throw new Error("SESSION_KEY must be at least 32 characters");
 
@@ -46,11 +56,28 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
       password: env.CLICKHOUSE_PASSWORD ?? "",
       database: env.CLICKHOUSE_DATABASE ?? "lupa",
     },
-    dashboardPassword,
+    signIn: parseSignIn(env),
     sessionKey,
     countryHeader: (env.LUPA_COUNTRY_HEADER ?? "cf-ipcountry").toLowerCase(),
     webSdkPath: env.LUPA_WEB_SDK_PATH ?? DEFAULT_SDK_PATH,
   };
+}
+
+export function parseSignIn(env: NodeJS.ProcessEnv): Config["signIn"] {
+  const { GOOGLE_CLIENT_ID: clientId, GOOGLE_CLIENT_SECRET: clientSecret, DASHBOARD_PASSWORD: password } = env;
+  const allowedEmails = (env.LUPA_ALLOWED_EMAILS ?? "").split(",").map((e) => e.trim().toLowerCase()).filter(Boolean);
+  if (clientId || clientSecret || allowedEmails.length > 0) {
+    // Half a setup stops the start: it must neither let everyone in nor fall back to the password unnoticed.
+    if (!clientId || !clientSecret || allowedEmails.length === 0) {
+      throw new Error("Google sign-in needs all of GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET and LUPA_ALLOWED_EMAILS");
+    }
+    const wrong = allowedEmails.find((e) => !/^[^\s@*]+@[^\s@*]+$/.test(e));
+    if (wrong) throw new Error(`LUPA_ALLOWED_EMAILS: "${wrong}" is not an email address`);
+    return { google: { clientId, clientSecret, allowedEmails, authUrl: GOOGLE_AUTH_URL, tokenUrl: GOOGLE_TOKEN_URL } };
+  }
+  if (!password) throw new Error("Set up Google sign-in, or set DASHBOARD_PASSWORD");
+  if (password.length < 12) throw new Error("DASHBOARD_PASSWORD must be at least 12 characters");
+  return { password };
 }
 
 export function parseApps(json: string): AppConfig[] {

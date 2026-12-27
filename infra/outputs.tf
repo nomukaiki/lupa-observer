@@ -14,7 +14,7 @@ output "write_keys" {
 }
 
 output "dashboard_password" {
-  description = "terraform output -raw dashboard_password"
+  description = "terraform output -raw dashboard_password. Not used while Google sign-in is set up."
   value       = random_password.secret["dashboard-password"].result
   sensitive   = true
 }

@@ -18,11 +18,19 @@ const OVERVIEW_MS = 60_000;
 const main = document.getElementById("main");
 const freshness = document.getElementById("freshness");
 
+const LOGIN_ERRORS = {
+  wrong: "That password isn't right.",
+  too_many: "Too many attempts. Wait a minute and try again.",
+  not_allowed: "That Google account doesn't have access to this dashboard. Try another one.",
+  cancelled: "Sign-in was cancelled.",
+  failed: "Signing in with Google didn't work. Try again.",
+};
+
 function showLoginError() {
-  const error = new URLSearchParams(location.search).get("error");
+  const error = new URLSearchParams(location.search).get("error") ?? "";
   const box = document.getElementById("login-error");
-  if (!error || !box) return;
-  box.textContent = error === "too_many" ? "Too many attempts. Wait a minute and try again." : "That password isn't right.";
+  if (!box || !Object.hasOwn(LOGIN_ERRORS, error)) return;
+  box.textContent = LOGIN_ERRORS[error];
   box.hidden = false;
 }
 

@@ -18,7 +18,7 @@ One service does all of it, and one ClickHouse table holds the events. The servi
 | TypeScript on plain Node 22, no runtime dependencies | Same language as the web SDK; nothing to compile, patch or audit |
 | No Postgres yet: apps are a setting | A handful of our own apps does not need sign-up or an admin screen |
 | No queue in front of ClickHouse | A request is acknowledged only once ClickHouse has written it; until then the SDKs keep the events and send again |
-| One shared password for the dashboard | One user. Replace it before inviting anyone |
+| Google sign-in with a list of addresses in the settings; a shared password only where Google is not set up | No accounts or passwords to keep. The list is checked on every request, so taking someone off it signs them out |
 
 ## An event's way in
 
