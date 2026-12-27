@@ -71,6 +71,8 @@ Apps are listed in the `LUPA_APPS` setting, as JSON:
 - `site` is the app's website, for the screenshots of its pages and the Search view: whether crawlers may read it, what its pages say about themselves, and its searches in Google and Bing. It is the first of `origins` unless you set it. [infra/README.md](infra/README.md#search-engines) says how to connect Google and Bing.
 - One product on several platforms can share one entry: the dashboard has a platform filter.
 
+Then open the app in the dashboard and copy its setup prompt. Pasted into a coding agent, such as Claude Code, in the app's project, it adds Lupa to the websites and Apple apps there, with the write key filled in. An app that already sends events has it under "Setup prompt". When the SDKs or their settings change, [`service/public/prompt.js`](service/public/prompt.js) has to change too.
+
 Once an app has sent views, its dashboard lists its screens. Lupa takes the screenshots of a website's public pages itself, from `site`. For everything else, drop a screenshot on each screen, or add several at once: a file goes to the screen it is named after. Remove one, and Lupa takes no new one until you ask.
 
 On your own computer that needs the camera running too, and `LUPA_CAMERA_URL` in `service/.env`:
