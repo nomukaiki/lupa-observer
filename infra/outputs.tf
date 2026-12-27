@@ -23,6 +23,17 @@ output "image_repository" {
   value = "${google_artifact_registry_repository.images.registry_uri}/service"
 }
 
+output "github_secrets" {
+  description = "What the deploy job on GitHub needs, as repository secrets (see README.md)."
+  value = local.github ? {
+    GCP_IMAGE             = "${google_artifact_registry_repository.images.registry_uri}/service"
+    GCP_PROJECT           = var.project_id
+    GCP_REGION            = var.region
+    GCP_SERVICE_ACCOUNT   = google_service_account.deploy[0].email
+    GCP_IDENTITY_PROVIDER = google_iam_workload_identity_pool_provider.github[0].name
+  } : {}
+}
+
 output "build_service_account" {
   value = google_service_account.build.id
 }

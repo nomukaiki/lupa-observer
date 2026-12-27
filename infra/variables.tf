@@ -65,6 +65,17 @@ variable "bing_webmaster_api_key" {
   sensitive   = true
 }
 
+variable "github_repository_id" {
+  description = "Number of the GitHub repository whose main branch may deploy (see README.md). Empty: none may."
+  type        = string
+  default     = ""
+
+  validation {
+    condition     = can(regex("^[0-9]*$", var.github_repository_id))
+    error_message = "Give the number, not the name: gh api repos/OWNER/REPO --jq .id"
+  }
+}
+
 variable "image_tag" {
   description = "Tag of the Lupa image in Artifact Registry. deploy.sh builds the image and passes this."
   type        = string
