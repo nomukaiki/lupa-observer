@@ -177,6 +177,16 @@ describe("browser SDK", { concurrency: 4 }, () => {
     assert.deepEqual(Object.keys(taps[0]!).sort(), ["id", "page", "timestamp", "type", "x", "y"]);
   });
 
+  test("a click never gives away an address the site has not named", async (t) => {
+    const { page, base, seen, state } = await site(t, `data-clicks data-auto-page-views="false"`);
+    await page.goto(`${base}/invite/secret-code`);
+    await page.mouse.click(300, 300);
+    await lupa(page, `page("/invite")`);
+    await page.mouse.click(300, 300);
+    assert.deepEqual((await seen(2)).map((e) => [e.type, e.page]), [["page", "/invite"], ["tap", "/invite"]]);
+    assert.ok(!JSON.stringify(state.batches).includes("secret-code"));
+  });
+
   test("memory persistence leaves nothing on the device", async (t) => {
     const { page, base, seen } = await site(t, `data-persistence="memory"`);
     await page.goto(base);

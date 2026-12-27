@@ -259,15 +259,17 @@ export class Lupa {
   private watchClicks(): void {
     // Capturing, so that a page which stops the event, or moves on because of it, does not hide it.
     addEventListener("click", (event) => {
-      // Clicks made with the keyboard or by a script have no place.
-      if (!this.enabled || !event.isTrusted || event.detail === 0) return;
+      // Before the page has a name there is nothing to say: a site that names its
+      // pages itself may have something private in the address. Clicks made with
+      // the keyboard or by a script have no place.
+      if (!this.enabled || this.path === null || !event.isTrusted || event.detail === 0) return;
       const { scrollWidth, scrollHeight } = document.documentElement;
       const y = staysInView(event.target) ? event.clientY : event.pageY;
       this.enqueue({
         id: uuid(),
         type: "tap",
         timestamp: new Date().toISOString(),
-        page: this.path ?? location.pathname,
+        page: this.path,
         x: part(event.pageX, scrollWidth),
         y: part(y, scrollHeight),
       });
