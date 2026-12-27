@@ -29,5 +29,6 @@ tmp/
 .swiftpm/
 Package.resolved
 .terraform/
+.wrangler/
 *.tfvars
 *.tfplan

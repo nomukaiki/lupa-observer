@@ -1,7 +1,7 @@
 # Lupa for the web
 
 ```html
-<script defer src="https://ingest.lupa.observer/lupa.js" data-write-key="lw_…"></script>
+<script defer src="https://lupa.observer/lupa.js" data-write-key="lw_…"></script>
 ```
 
 That counts page views, also in single-page apps, and visitors, sessions, referrers and campaigns (`utm_*`). For anything else a visitor does:
@@ -36,5 +36,5 @@ With a bundler, use the package (not on npm yet; `npm run build` makes `dist/`):
 
 ```ts
 import { init } from "@lupa-observer/web";
-const lupa = init({ writeKey: "lw_…", endpoint: "https://ingest.lupa.observer" });
+const lupa = init({ writeKey: "lw_…", endpoint: "https://lupa.observer" });
 ```

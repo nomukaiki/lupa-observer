@@ -6,7 +6,7 @@ export type Properties = Record<string, string | number | boolean | null | undef
 export interface Options {
   /** Says which app the events belong to. Not a secret. */
   writeKey: string;
-  /** Where Lupa runs, e.g. "https://ingest.lupa.observer", or a path on your own site that forwards there. */
+  /** Where Lupa runs, e.g. "https://lupa.observer", or a path on your own site that forwards there. */
   endpoint: string;
   appVersion?: string;
   /** Send a page view on load and whenever the path changes. Default true. */
