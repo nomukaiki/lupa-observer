@@ -21,6 +21,16 @@ struct Event: Encodable {
     }
 }
 
+/// A tap, as parts of the screen's width and height. It names no person and no session.
+struct Tap: Encodable {
+    let id: String
+    var type = "tap"
+    let timestamp: String
+    let page: String
+    let x: Double
+    let y: Double
+}
+
 struct AnyValue: Encodable {
     let value: any LupaValue
     func encode(to encoder: any Encoder) throws { try value.encode(to: encoder) }

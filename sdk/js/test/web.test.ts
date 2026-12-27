@@ -151,6 +151,32 @@ describe("browser SDK", { concurrency: 4 }, () => {
     assert.deepEqual(await page.evaluate("Object.keys(localStorage)"), ["lupa.consent"]);
   });
 
+  test("clicks are off unless asked for", async (t) => {
+    const { page, base, seen, events } = await site(t);
+    await page.goto(base);
+    await page.mouse.click(300, 300);
+    await seen(1);
+    assert.equal(events()[0]!.type, "page");
+  });
+
+  test("a click is sent as a place on the whole page, without the visitor", async (t) => {
+    const { page, base, seen } = await site(t, "data-clicks");
+    await page.setViewportSize({ width: 1000, height: 500 });
+    await page.goto(`${base}/a`);
+    await page.evaluate(() => {
+      document.body.innerHTML = `<div style="position:absolute;top:0;left:0;width:100%;height:2000px"></div>
+        <nav style="position:fixed;top:0;height:50px;width:100%"></nav>`;
+      document.body.addEventListener("click", (event) => event.stopImmediatePropagation(), true);
+      scrollTo(0, 1000);
+    });
+    await page.mouse.click(250, 300);
+    await page.mouse.click(500, 20); // The fixed bar, which a picture of the page has at its top.
+    await page.evaluate(() => document.body.click());
+    const taps = (await seen(3)).filter((e) => e.type === "tap");
+    assert.deepEqual(taps.map(({ page, x, y }) => ({ page, x, y })), [{ page: "/a", x: 0.25, y: 0.65 }, { page: "/a", x: 0.5, y: 0.01 }]);
+    assert.deepEqual(Object.keys(taps[0]!).sort(), ["id", "page", "timestamp", "type", "x", "y"]);
+  });
+
   test("memory persistence leaves nothing on the device", async (t) => {
     const { page, base, seen } = await site(t, `data-persistence="memory"`);
     await page.goto(base);

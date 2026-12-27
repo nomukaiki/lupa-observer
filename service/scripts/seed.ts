@@ -23,6 +23,9 @@ const IOS = {
   events: ["app_open", "trip_opened", "trip_added", "live_refresh"],
 };
 
+/** Where people tap on each screen: [x, y, how often], as parts of the width and height. */
+const SPOTS = [[0.5, 0.375, 6], [0.5, 0.165, 3], [0.5, 0.23, 2], [0.1, 0.06, 1]] as const;
+
 for (const app of apps) {
   const web = !app.id.includes("ios");
   const visitors = times(60, () => crypto.randomUUID());
@@ -36,7 +39,7 @@ for (const app of apps) {
 async function visit(web: boolean, writeKey: string, visitor: string, day: number): Promise<void> {
   const session = crypto.randomUUID();
   const start = Date.now() - day * 86_400_000 - Math.random() * (day === 0 ? 20 * 60_000 : 12 * 3_600_000);
-  const event = (i: number, fields: object) => ({
+  const event = <T extends object>(i: number, fields: T) => ({
     id: crypto.randomUUID(),
     timestamp: new Date(Math.min(Date.now(), start + i * 20_000)).toISOString(),
     anonymous_id: visitor,
@@ -48,6 +51,7 @@ async function visit(web: boolean, writeKey: string, visitor: string, day: numbe
   const sent = times(steps, (i) => [
     event(i * 2, { type: web ? "page" : "screen", name: web ? "page_view" : "screen_view", page: pick(pages), referrer: web && i === 0 ? pick(["", "google.com", "github.com", "linkedin.com"]) : "" }),
     ...(Math.random() < 0.6 ? [event(i * 2 + 1, { type: "track", name: pick(events) })] : []),
+    ...times(3, () => tap(event(i * 2 + 1, { page: pick(pages) }))),
   ]).flat();
   const response = await fetch(`${base}/v1/events`, {
     method: "POST",
@@ -60,4 +64,11 @@ async function visit(web: boolean, writeKey: string, visitor: string, day: numbe
     }),
   });
   if (!response.ok) throw new Error(`The collector answered ${response.status}: ${await response.text()}`);
+}
+
+function tap({ id, timestamp, page }: { id: string; timestamp: string; page: string }): object {
+  let left = Math.random() * SPOTS.reduce((sum, [, , weight]) => sum + weight, 0);
+  const [x, y] = SPOTS.find(([, , weight]) => (left -= weight) < 0)!;
+  const near = (at: number, spread: number) => Math.min(1, Math.max(0, at + (Math.random() + Math.random() - 1) * spread));
+  return { id, timestamp, page, type: "tap", x: near(x, 0.15), y: near(y, 0.02) };
 }

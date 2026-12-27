@@ -18,6 +18,18 @@ export interface Options {
   persistence?: "local" | "memory";
   /** Store and send nothing until optIn() is called. Default false. */
   requireConsent?: boolean;
+  /** Record where on the page people click, for the heatmaps. Never what is there or who clicked. Default false. */
+  clicks?: boolean;
+}
+
+/** A click, as parts of the page's width and height. It names no visitor and no session. */
+interface Tap {
+  id: string;
+  type: "tap";
+  timestamp: string;
+  page: string;
+  x: number;
+  y: number;
 }
 
 interface Event {
@@ -49,7 +61,7 @@ export class Lupa {
   private readonly store: Store;
   /** The visitor's own yes or no, which has to be remembered either way. */
   private readonly choice = new Store(true);
-  private queue: Event[] = [];
+  private queue: (Event | Tap)[] = [];
   private sending = false;
   private failures = 0;
   private timer: ReturnType<typeof setTimeout> | undefined;
@@ -64,6 +76,7 @@ export class Lupa {
     if (this.enabled) this.restoreQueue();
     this.listen();
     if (options.autoPageViews !== false) this.watchPages();
+    if (options.clicks) this.watchClicks();
   }
 
   track(name: string, properties?: Properties): void {
@@ -139,7 +152,7 @@ export class Lupa {
 
   private add(type: Event["type"], name: string, extra: Partial<Event> = {}): void {
     if (!name || !this.enabled) return;
-    this.queue.push({
+    this.enqueue({
       id: uuid(),
       type,
       name,
@@ -150,6 +163,10 @@ export class Lupa {
       page: this.path ?? location.pathname,
       ...extra,
     });
+  }
+
+  private enqueue(event: Event | Tap): void {
+    this.queue.push(event);
     if (this.queue.length > MAX_QUEUE) this.queue.splice(0, this.queue.length - MAX_QUEUE);
     // While sends are failing, the retry already scheduled sets the pace.
     if (this.queue.length >= BATCH && this.failures === 0) void this.flush();
@@ -162,7 +179,7 @@ export class Lupa {
   }
 
   /** True when the events are dealt with: stored, or refused in a way that sending again cannot change. */
-  private async post(events: Event[]): Promise<boolean> {
+  private async post(events: (Event | Tap)[]): Promise<boolean> {
     const body = JSON.stringify({
       write_key: this.options.writeKey,
       sent_at: new Date().toISOString(),
@@ -184,7 +201,7 @@ export class Lupa {
     }
   }
 
-  private forget(events: Event[]): void {
+  private forget(events: (Event | Tap)[]): void {
     const sent = new Set(events.map((e) => e.id));
     this.queue = this.queue.filter((e) => !sent.has(e.id));
   }
@@ -239,6 +256,24 @@ export class Lupa {
     }
   }
 
+  private watchClicks(): void {
+    // Capturing, so that a page which stops the event, or moves on because of it, does not hide it.
+    addEventListener("click", (event) => {
+      // Clicks made with the keyboard or by a script have no place.
+      if (!this.enabled || !event.isTrusted || event.detail === 0) return;
+      const { scrollWidth, scrollHeight } = document.documentElement;
+      const y = staysInView(event.target) ? event.clientY : event.pageY;
+      this.enqueue({
+        id: uuid(),
+        type: "tap",
+        timestamp: new Date().toISOString(),
+        page: this.path ?? location.pathname,
+        x: part(event.pageX, scrollWidth),
+        y: part(y, scrollHeight),
+      });
+    }, true);
+  }
+
   private anonymousId(): string {
     let id = this.store.get("id");
     if (!id) {
@@ -270,6 +305,19 @@ function referrer(): string | undefined {
   } catch {
     return undefined;
   }
+}
+
+function part(position: number, whole: number): number {
+  return Math.round(Math.min(1, Math.max(0, position / whole)) * 10_000) / 10_000;
+}
+
+/** Whether it is in a bar that stays put while the page scrolls: a picture of the page has that at the top. */
+function staysInView(target: EventTarget | null): boolean {
+  for (let node = target instanceof Element ? target : null; node; node = node.parentElement) {
+    const { position, top } = getComputedStyle(node);
+    if (position === "fixed" || (position === "sticky" && node.getBoundingClientRect().top <= parseFloat(top))) return true;
+  }
+  return false;
 }
 
 function utm(): Event["utm"] {
