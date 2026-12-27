@@ -1,6 +1,5 @@
 project_id = "my-project-123456"
 region     = "europe-west1"
-domain     = "" # "lupa.observer" once it is verified in Search Console
 
 # Sign in to the dashboard with Google (see README.md). Without these, it asks for a generated password.
 # google_client_id     = "….apps.googleusercontent.com"

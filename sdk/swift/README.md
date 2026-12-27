@@ -22,7 +22,7 @@ import Lupa
 
 init() {
     #if !DEBUG
-    Lupa.start(writeKey: "lw_…", endpoint: URL(string: "https://ingest.lupa.observer")!)
+    Lupa.start(writeKey: "lw_…", endpoint: URL(string: "https://lupa.observer")!)
     #endif
 }
 ```

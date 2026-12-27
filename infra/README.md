@@ -71,12 +71,13 @@ Addresses must be Gmail or Google Workspace. Taking one off the list and deployi
 
 ## Your own domain
 
-1. Verify the domain in [Search Console](https://search.google.com/search-console) with the account that runs Terraform.
-2. Set `domain` in `terraform.tfvars` and deploy.
-3. Add two DNS records, `ingest` and `app`, each a CNAME to `ghs.googlehosted.com`. In Cloudflare, set them to "DNS only", or Google cannot issue the certificates.
-4. With Google sign-in, add `https://app.<domain>/login/google/callback` to the client's redirect URIs.
+A small Cloudflare Worker (`cloudflare/`) answers on the domain and passes every request to Cloud Run. The dashboard and the collector share the one address, and Cloudflare tells Lupa each visitor's country. The `run.app` address keeps working.
 
-Without Cloudflare's proxy in front, nothing tells Lupa the visitor's country, so the Countries list stays empty.
+1. Have the domain on Cloudflare, without records on the name you will use, and sign in once with `npx wrangler login`.
+2. Run `infra/cloudflare/deploy.sh lupa.observer`. It creates the DNS record and the certificate too; the certificate can take a few minutes. Run it again only when something in `cloudflare/` changes.
+3. With Google sign-in, add `https://lupa.observer/login/google/callback` to the client's redirect URIs.
+
+Workers' free plan covers 100,000 requests a day.
 
 ## Look after ClickHouse
 

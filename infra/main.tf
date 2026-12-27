@@ -5,7 +5,6 @@ locals {
   # The dashboard password stays generated, so it is there again if Google sign-in is taken out.
   generated = toset(["clickhouse-password", "dashboard-password", "session-key"])
   secrets   = setunion(local.generated, local.google ? ["google-client-secret"] : [])
-  domains   = var.domain == "" ? toset([]) : toset(["ingest.${var.domain}", "app.${var.domain}"])
 }
 
 resource "google_project_service" "apis" {

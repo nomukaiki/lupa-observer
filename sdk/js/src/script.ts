@@ -1,5 +1,5 @@
 // The script-tag build: reads its settings from its own tag and sets window.lupa.
-//   <script defer src="https://ingest.lupa.observer/lupa.js" data-write-key="lw_..."></script>
+//   <script defer src="https://lupa.observer/lupa.js" data-write-key="lw_..."></script>
 import type { Options } from "./client.ts";
 import { init } from "./index.ts";
 

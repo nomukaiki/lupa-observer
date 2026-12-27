@@ -115,6 +115,21 @@ test("behind HTTPS, the address and cookies say so", async (t) => {
   assert.match(start.headers.get("set-cookie")!, /; Secure/);
 });
 
+test("behind a proxy on another domain, Google sends people back to that domain", async (t) => {
+  const google = await fakeGoogle(t, {});
+  const base = await serve(t, store, config(google.tokenUrl));
+  const proxied = { "X-Forwarded-Proto": "https", "X-Forwarded-Host": "lupa.example" };
+  const callback = "https://lupa.example/login/google/callback";
+  const start = await get(`${base}/login/google`, proxied);
+  const asked = new URL(start.headers.get("location")!).searchParams;
+  assert.equal(asked.get("redirect_uri"), callback);
+  google.seen.nonce = asked.get("nonce")!;
+  const back = new URLSearchParams({ code: "abc", state: asked.get("state")! });
+  const response = await get(`${base}/login/google/callback?${back}`, { ...proxied, Cookie: cookieFrom(start, "lupa_google")! });
+  assert.equal(google.seen.form!.get("redirect_uri"), callback);
+  assert.ok(cookieFrom(response, "lupa_session"));
+});
+
 test("Google replaces the password, and events still need no sign-in", async (t) => {
   const base = await serve(t, store, config("http://unused"));
   assert.match(await (await get(`${base}/login`)).text(), /Sign in with Google/);
