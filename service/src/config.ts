@@ -21,6 +21,13 @@ export interface SearchConfig {
   indexNowUrl: string;
 }
 
+/** The browser that takes pictures of websites (camera/ in the repository). */
+export interface CameraConfig {
+  url: string;
+  /** Where to get a token for it. Missing: it asks for none, as on your own computer. */
+  metadataUrl?: string;
+}
+
 /** Google sign-in for the dashboard, open only to the listed addresses. */
 export interface GoogleConfig {
   clientId: string;
@@ -44,8 +51,11 @@ export interface Config {
   /** Built browser SDK, served at /lupa.js. */
   webSdkPath: string;
   search: SearchConfig;
+  /** Without it, pictures are only added by hand. */
+  camera?: CameraConfig;
 }
 
+const METADATA_URL = "http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default";
 const DEFAULT_SDK_PATH = fileURLToPath(new URL("../../sdk/js/dist/lupa.js", import.meta.url));
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
@@ -72,6 +82,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     countryHeader: (env.LUPA_COUNTRY_HEADER ?? "cf-ipcountry").toLowerCase(),
     webSdkPath: env.LUPA_WEB_SDK_PATH ?? DEFAULT_SDK_PATH,
     search: parseSearch(env),
+    ...(env.LUPA_CAMERA_URL && { camera: { url: env.LUPA_CAMERA_URL, ...(env.LUPA_CAMERA_URL.startsWith("https:") && { metadataUrl: METADATA_URL }) } }),
   };
 }
 
@@ -79,7 +90,7 @@ export function parseSearch(env: NodeJS.ProcessEnv): SearchConfig {
   return {
     ...(env.LUPA_SEARCH_CONSOLE === "on" && {
       google: {
-        metadataUrl: "http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default",
+        metadataUrl: METADATA_URL,
         api: "https://www.googleapis.com",
         inspectApi: "https://searchconsole.googleapis.com",
       },

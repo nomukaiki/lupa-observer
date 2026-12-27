@@ -81,6 +81,11 @@ variable "image_tag" {
   type        = string
 }
 
+variable "camera_tag" {
+  description = "Tag of the camera's image. deploy.sh passes this too."
+  type        = string
+}
+
 variable "max_instances" {
   description = "Upper bound of Cloud Run instances: caps the cost of a flood of events."
   type        = number

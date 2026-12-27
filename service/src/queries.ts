@@ -72,6 +72,8 @@ export interface Screen {
   actions: Row[];
   /** When its picture was stored; null without one. */
   picture: number | null;
+  /** Its picture was removed, or could not be taken: the camera leaves it alone unless asked. */
+  leftOut: boolean;
   clicks: number;
   /** Where the clicks were: [x, y, how many], x in HEAT_COLUMNS and y in HEAT_ROWS parts. */
   heat: [number, number, number][];
@@ -256,13 +258,17 @@ export async function screens(store: Store, filter: Filter): Promise<Screen[]> {
     listPictures(store, filter.workspace, filter.app),
   ]);
   const same = (a: Place) => (b: Place) => a.page === b.page && a.platform === b.platform && a.layout === b.layout;
-  return found.map((screen) => ({
-    ...screen,
-    clicks: spots.find(same(screen))?.total ?? 0,
-    heat: spots.filter(same(screen)).map(({ cx, cy, n }) => [cx, cy, n]),
-    actions: actions.filter(same(screen)).map(({ name, users, events }) => ({ name, users, events })),
-    picture: pictures.find(same(screen))?.version ?? null,
-  }));
+  return found.map((screen) => {
+    const stored = pictures.find(same(screen));
+    return {
+      ...screen,
+      clicks: spots.find(same(screen))?.total ?? 0,
+      heat: spots.filter(same(screen)).map(({ cx, cy, n }) => [cx, cy, n]),
+      actions: actions.filter(same(screen)).map(({ name, users, events }) => ({ name, users, events })),
+      picture: stored?.bytes ? stored.version : null,
+      leftOut: stored?.bytes === 0,
+    };
+  });
 }
 
 export async function live(store: Store, filter: Pick<Filter, "workspace" | "app" | "platform">): Promise<Live> {

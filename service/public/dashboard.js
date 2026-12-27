@@ -86,7 +86,7 @@ async function render() {
         get("/api/live", { app, platform }),
         get("/api/screens", { app, range, platform, tz }),
       ]);
-      content = known.lastEventAt ? product(apps, data, live, screens) : [filters(apps, []), waiting(known)];
+      content = known.lastEventAt ? product(known, apps, data, live, screens) : [filters(apps, []), waiting(known)];
       if (turn === latest) showFreshness(live.lastEventAt);
     }
     // A slower answer to an older question must not replace a newer one.
@@ -165,7 +165,7 @@ function filters(apps, platforms) {
   return row;
 }
 
-function product(apps, data, live, screens) {
+function product(known, apps, data, live, screens) {
   const { app, range } = view();
   const { current, previous, series, breakdowns } = data;
   const points = (key) => series.map((p) => ({ label: when(p.t), value: p[key] }));
@@ -180,7 +180,7 @@ function product(apps, data, live, screens) {
     el("div", { class: "charts" },
       lineChart("Active users", "Users", points("users")),
       lineChart("Page and screen views", "Views", points("views"))),
-    ...(screens.length > 0 ? [screenCards(app, screens, PLATFORMS, render)] : []),
+    ...(screens.length > 0 ? [screenCards(known, screens, PLATFORMS, render)] : []),
     el("div", { class: "lists" }, ...LISTS.filter(([id]) => breakdowns[id].length > 0).map(([id, title]) => list(id, title, breakdowns[id]))),
   ];
 }

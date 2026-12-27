@@ -37,6 +37,11 @@ jobs:
       - run: npm run typecheck
       - run: npm test
       - run: npm run test:clickhouse -w service
+      - name: Camera
+        working-directory: camera
+        run: |
+          npm run typecheck
+          npm test
 
   image:
     name: Container image
@@ -45,6 +50,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: docker build -t lupa .
+      - run: docker build -t lupa-camera camera
 
   terraform:
     name: Terraform
@@ -85,7 +91,7 @@ jobs:
           BEFORE: ${{ github.event.before }}
         run: |
           if ! git diff --quiet "$BEFORE" "$GITHUB_SHA" -- infra ':!infra/README.md'; then
-            echo "::warning::infra/ changed. This job deploys only the image: run infra/deploy.sh for the rest."
+            echo "::warning::infra/ changed. This job deploys only the images: run infra/deploy.sh for the rest."
           fi
       - uses: google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77 # v3.1.0
         with:
@@ -98,6 +104,17 @@ jobs:
           docker build -t "$IMAGE:$tag" .
           docker push --quiet "$IMAGE:$tag"
           echo "TAG=$tag" >> "$GITHUB_ENV"
+      - name: Deploy the camera
+        # Named after what is in camera/, so that nothing happens until that changes.
+        run: |
+          image="${IMAGE%/*}/camera:$(git rev-parse --short HEAD:camera)"
+          if ! running="$(gcloud run services describe lupa-camera --region "$REGION" --project "$PROJECT" --format 'value(spec.template.spec.containers[0].image)')"; then
+            echo "::warning::There is no camera yet, or this job may not change it: run infra/deploy.sh."
+          elif [[ "$running" != "$image" ]]; then
+            docker build -t "$image" camera
+            docker push --quiet "$image"
+            gcloud run services update lupa-camera --image "$image" --region "$REGION" --project "$PROJECT" --quiet
+          fi
       - name: Deploy
         # Waits until the new version answers its health check; if it never does, the old one keeps running.
         run: gcloud run services update lupa --image "$IMAGE:$TAG" --region "$REGION" --project "$PROJECT" --quiet

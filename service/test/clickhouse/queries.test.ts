@@ -106,14 +106,14 @@ test("a screen has its numbers, what was done on it, and its picture", async (t)
 
   const [trips, ...rest] = await screens(db, mine);
   assert.deepEqual({ ...trips, picture: null }, {
-    page: "Trips", platform: "ios", layout: "phone", users: 1, views: 2, picture: null,
+    page: "Trips", platform: "ios", layout: "phone", users: 1, views: 2, picture: null, leftOut: false,
     clicks: 3, heat: [[100, 1000, 2], [199, 0, 1]],
     actions: [{ name: "clicked", users: 1, events: 1 }, { name: "trip_added", users: 1, events: 1 }],
   });
   assert.ok(trips!.picture! > Date.now() - 60_000);
   assert.deepEqual(rest, [
-    { page: "Settings", platform: "ios", layout: "phone", clicks: 0, heat: [], users: 1, views: 1, actions: [{ name: "theme_changed", users: 1, events: 1 }], picture: null },
-    { page: "Trips", platform: "watchos", layout: "", clicks: 0, heat: [], users: 1, views: 1, actions: [], picture: null },
+    { page: "Settings", platform: "ios", layout: "phone", clicks: 0, heat: [], users: 1, views: 1, actions: [{ name: "theme_changed", users: 1, events: 1 }], picture: null, leftOut: false },
+    { page: "Trips", platform: "watchos", layout: "", clicks: 0, heat: [], users: 1, views: 1, actions: [], picture: null, leftOut: false },
   ]);
 
   const stored = await fetch(address, { headers });
@@ -122,5 +122,6 @@ test("a screen has its numbers, what was done on it, and its picture", async (t)
 
   assert.equal((await fetch(address, { method: "DELETE", headers })).status, 200);
   assert.equal((await fetch(address, { headers })).status, 404);
-  assert.equal((await screens(db, mine))[0]!.picture, null);
+  const removed = (await screens(db, mine))[0]!;
+  assert.deepEqual([removed.picture, removed.leftOut], [null, true]);
 });

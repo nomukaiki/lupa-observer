@@ -1,12 +1,13 @@
 import { readFileSync } from "node:fs";
 import type { IncomingMessage, RequestListener, ServerResponse } from "node:http";
 import { PasswordCheck, Sessions } from "./auth.ts";
+import { NoPicture, pageAddress, takePicture } from "./camera.ts";
 import type { Store } from "./clickhouse.ts";
-import type { Config } from "./config.ts";
+import type { AppConfig, Config } from "./config.ts";
 import { SEARCH_RANGES, type SearchRange } from "./engines.ts";
 import { begin, CALLBACK_PATH, finish, forget } from "./google.ts";
 import { MAX_BODY_BYTES, MAX_EVENTS, toRows } from "./ingest.ts";
-import { isJpeg, LAYOUTS, MAX_PICTURE_BYTES, readPicture, savePicture } from "./pictures.ts";
+import { isJpeg, LAYOUTS, MAX_PICTURE_BYTES, type PictureKey, readPicture, savePicture } from "./pictures.ts";
 import { apps, live, overview, RANGES, screens, type Range } from "./queries.ts";
 import { Search, type Site } from "./search.ts";
 import { isBot } from "./useragent.ts";
@@ -140,13 +141,18 @@ export function createHandler(config: Config, store: Store): RequestListener {
     res.writeHead(303, { Location: location, "Set-Cookie": cookies, "Cache-Control": "no-store" }).end();
   }
 
-  async function picture(req: IncomingMessage, res: ServerResponse, url: URL, app: string, platform: string): Promise<void> {
+  async function picture(req: IncomingMessage, res: ServerResponse, url: URL, app: AppConfig, platform: string): Promise<void> {
     const page = url.searchParams.get("page") ?? "";
     const layout = url.searchParams.get("layout") ?? "";
     if (!page || page.length > 512 || !platform || platform.length > 32 || !LAYOUTS.has(layout)) {
       throw new HttpError(400, "Say which page, platform and layout");
     }
-    const key = { workspace: config.workspace, app, platform, layout, page };
+    const key = { workspace: config.workspace, app: app.id, platform, layout, page };
+    if (req.method === "POST") {
+      await photograph(app, key);
+      send(res, 200, { ok: true });
+      return;
+    }
     if (req.method === "PUT" || req.method === "DELETE") {
       const image = req.method === "PUT" ? await readBytes(req, MAX_PICTURE_BYTES) : Buffer.alloc(0);
       if (req.method === "PUT" && !isJpeg(image)) throw new HttpError(415, "The picture must be a JPEG");
@@ -164,15 +170,36 @@ export function createHandler(config: Config, store: Store): RequestListener {
     }).end(image);
   }
 
+  /** Takes the picture of a website's page and stores it. */
+  async function photograph(app: AppConfig, key: PictureKey): Promise<void> {
+    const address = pageAddress(app, key.platform, key.page);
+    if (!config.camera || !address || !key.layout) throw new HttpError(404, "Lupa cannot open this one. Add its screenshot by hand");
+    let image: Buffer;
+    try {
+      image = await takePicture(config.camera, address, key.layout);
+    } catch (error) {
+      if (!(error instanceof NoPicture)) {
+        console.error("Taking a picture failed:", error);
+        throw new HttpError(502, "The screenshot could not be taken. Try again later");
+      }
+      // So that the dashboard does not ask again each time it opens. An earlier picture stays.
+      if (!(await readPicture(store, key))) await savePicture(store, key, Buffer.alloc(0));
+      throw new HttpError(422, error.message);
+    }
+    await savePicture(store, key, image);
+  }
+
   async function api(req: IncomingMessage, res: ServerResponse, url: URL): Promise<void> {
     if (url.pathname === "/api/apps") {
-      send(res, 200, await apps(store, config.workspace, config.apps));
+      const found = await apps(store, config.workspace, config.apps);
+      send(res, 200, found.map((a) => ({ ...a, camera: Boolean(config.camera && a.site) })));
       return;
     }
     const app = url.searchParams.get("app") ?? "";
-    if (!config.apps.some((a) => a.id === app)) throw new HttpError(404, "Unknown app");
+    const known = config.apps.find((a) => a.id === app);
+    if (!known) throw new HttpError(404, "Unknown app");
     const platform = url.searchParams.get("platform") ?? "";
-    if (url.pathname === "/api/picture") return picture(req, res, url, app, platform);
+    if (url.pathname === "/api/picture") return picture(req, res, url, known, platform);
     if (url.pathname === "/api/live") {
       send(res, 200, await live(store, { workspace: config.workspace, app, platform }));
       return;
@@ -217,7 +244,7 @@ export function createHandler(config: Config, store: Store): RequestListener {
       if (!sessions.isSignedIn(req.headers.cookie)) throw new HttpError(401, "Sign in first");
       return searchApi(req, res, url);
     }
-    const changesPicture = path === "/api/picture" && (req.method === "PUT" || req.method === "DELETE");
+    const changesPicture = path === "/api/picture" && ["PUT", "POST", "DELETE"].includes(req.method ?? "");
     if (req.method !== "GET" && req.method !== "HEAD" && !changesPicture) throw new HttpError(405, "Method not allowed");
 
     // Not /healthz: Cloud Run reserves some paths ending in "z" and answers them itself.

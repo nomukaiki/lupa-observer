@@ -1,6 +1,7 @@
 // The app's screens and pages, each with a picture of it, where people click on
-// it, and its numbers. The pictures are added here by whoever runs the app; the
-// SDKs never take any.
+// it, and its numbers. Lupa takes the pictures of a website's pages itself, once,
+// when it finds one without. The others are added here by whoever runs the app;
+// the SDKs never take any.
 import { compact, el } from "/chart.js";
 import { clicksNear, heatmap } from "/heat.js";
 
@@ -13,9 +14,50 @@ const LAYOUTS = { phone: "phone", tablet: "tablet", desktop: "computer" };
 /** From here on a picture is a whole page, and a card shows only its top. */
 const LONG = 2.4;
 
+/** The pictures Lupa is taking, by address, and why the last try of one failed. They outlive a refresh of the page's content. */
+const underWay = new Set();
+/** Asked for once already: data loaded a moment before its picture was stored still says there is none. */
+const tried = new Set();
+const problems = new Map();
+const queue = [];
+const AT_ONCE = 2;
+let running = 0;
+
+function photograph(url, refresh) {
+  if (underWay.has(url)) return;
+  underWay.add(url);
+  tried.add(url);
+  problems.delete(url);
+  queue.push([url, refresh]);
+  void work();
+}
+
+async function work() {
+  if (running === AT_ONCE || queue.length === 0) return;
+  running++;
+  const [url, refresh] = queue.shift();
+  try {
+    await send(url, { method: "POST" });
+  } catch (reason) {
+    problems.set(url, reason.message);
+  }
+  underWay.delete(url);
+  running--;
+  void work();
+  // Not when another view has been opened in the meantime.
+  if (document.getElementById("screens-title")) await refresh();
+}
+
 /** `refresh` loads the data again after a picture has changed. */
-export function screenCards(app, screens, platforms, refresh) {
-  const result = el("p", { class: "muted", role: "status" });
+export function screenCards({ id: app, camera }, screens, platforms, refresh) {
+  // The server decides; this only keeps from offering what it would refuse.
+  const reachable = (s) => camera && s.platform === "web" && s.page.startsWith("/") && !s.page.includes("/:");
+  for (const screen of screens) {
+    const url = address(app, screen);
+    if (reachable(screen) && !screen.picture && !screen.leftOut && !tried.has(url)) photograph(url, refresh);
+  }
+  const left = screens.filter((s) => underWay.has(address(app, s))).length;
+  const result = el("p", { class: "muted", role: "status" }, left > 0 ? `Lupa is taking screenshots of the website: ${left} to go.` : "");
   const addAll = async (files) => {
     const failed = [];
     for (const file of files) {
@@ -39,7 +81,7 @@ export function screenCards(app, screens, platforms, refresh) {
       el("h2", { id: "screens-title" }, "Screens and what people do on them"),
       el("button", { id: "screens-add", type: "button", title: "Each file goes to the screen it is named after, such as Trips.png", onclick: () => input.click() }, "Add several screenshots")),
     input, result,
-    el("div", { class: "cards" }, ...screens.map((screen, i) => card(app, screen, i, describe(screen, platforms), refresh, addAll))));
+    el("div", { class: "cards" }, ...screens.map((screen, i) => card(app, screen, i, describe(screen, platforms), refresh, addAll, reachable(screen)))));
 }
 
 function describe(screen, platforms) {
@@ -51,7 +93,7 @@ function address(app, { platform, layout, page }) {
   return `/api/picture?${new URLSearchParams({ app, platform, layout, page })}`;
 }
 
-/** "Trips.png" is the screen Trips; "%2Fabout.phone.jpg", as `npm run capture` names them, is /about on phones. */
+/** "Trips.png" is the screen Trips; "%2Fabout.phone.jpg" is /about on phones. */
 function screenFor(file, screens) {
   const [, name, layout] = /^(.*?)(?:\.(phone|tablet|desktop))?\.\w+$/.exec(file) ?? [];
   let page = name;
@@ -68,11 +110,14 @@ async function send(url, options) {
   if (!response.ok) throw new Error((await response.json().catch(() => ({}))).error ?? `Error ${response.status}`);
 }
 
-function card(app, screen, i, device, refresh, addAll) {
+function card(app, screen, i, device, refresh, addAll, reachable) {
   const { page, users, views, clicks, actions, picture } = screen;
   const url = address(app, screen);
   const name = `${page} on ${device}`;
-  const error = el("p", { class: "error", role: "alert", hidden: true });
+  const taking = underWay.has(url);
+  const problem = problems.get(url);
+  const error = el("p", { class: "error", role: "alert", hidden: !problem }, problem ? `${problem}.` : "");
+  const take = () => { photograph(url, refresh); void refresh(); };
 
   const change = async (options) => {
     error.hidden = true;
@@ -91,11 +136,19 @@ function card(app, screen, i, device, refresh, addAll) {
 
   const input = el("input", { type: "file", accept: "image/*", hidden: true, onchange: () => upload(input.files[0]) });
   const choose = () => input.click();
+  const placeholder = () => {
+    if (taking) return el("div", { class: "add muted" }, "Taking a screenshot…");
+    if (reachable) {
+      return el("button", { class: "add", id: `screen-${i}-take`, type: "button", "aria-label": `Take a screenshot of ${name}`, onclick: take },
+        "Take a screenshot", el("span", { class: "muted" }, "or drop one here"));
+    }
+    return el("button", { class: "add", id: `screen-${i}-add`, type: "button", "aria-label": `Add a screenshot of ${name}`, onclick: choose },
+      "Add a screenshot", el("span", { class: "muted" }, clicks > 0 ? "to see where people click" : "or drop one here"));
+  };
   const source = `${url}&v=${picture}`;
   const shown = picture
     ? el("button", { class: "shot", id: `screen-${i}-open`, type: "button", "aria-label": `Enlarge ${name}`, onclick: () => enlarge(screen, name, source) }, pictureWithHeat(screen, name, source))
-    : el("button", { class: "add", id: `screen-${i}-add`, type: "button", "aria-label": `Add a screenshot of ${name}`, onclick: choose },
-        "Add a screenshot", el("span", { class: "muted" }, clicks > 0 ? "to see where people click" : "or drop one here"));
+    : placeholder();
 
   const node = el("article", {
     class: "card screen",
@@ -119,6 +172,7 @@ function card(app, screen, i, device, refresh, addAll) {
   }
   if (picture) {
     node.append(el("div", { class: "actions" },
+      ...(reachable ? [el("button", { id: `screen-${i}-again`, type: "button", disabled: taking, "aria-label": `Retake the screenshot of ${name}`, onclick: take }, taking ? "Taking…" : "Retake")] : []),
       el("button", { id: `screen-${i}-replace`, type: "button", "aria-label": `Replace the screenshot of ${name}`, onclick: choose }, "Replace"),
       el("button", { id: `screen-${i}-remove`, type: "button", "aria-label": `Remove the screenshot of ${name}`, onclick: () => change(async () => ({ method: "DELETE" })) }, "Remove")));
   }

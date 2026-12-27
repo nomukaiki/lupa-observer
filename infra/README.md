@@ -8,6 +8,7 @@ SDKs, browser ──HTTPS──▶ Cloud Run  lupa ──private network──�
 | Resource | Notes |
 |----------|-------|
 | Cloud Run `lupa` | Scales to zero, 3 instances at most |
+| Cloud Run `lupa-camera` | The browser that pictures websites (`camera/`). Only `lupa` may call it, and it has no access to anything. Scales to zero, 2 instances at most |
 | VM `lupa-clickhouse` | e2-medium (2 shared CPUs, 4 GB), Container-Optimized OS. `clickhouse/start.sh` starts ClickHouse at every boot |
 | Disk `lupa-clickhouse-data` | 20 GB, a snapshot at 03:00 UTC kept 14 days. Terraform refuses to delete it |
 | Network `lupa` | The machine accepts port 8123 from Cloud Run only, and SSH through IAP |
@@ -42,7 +43,7 @@ Commit the `.terraform.lock.hcl` this writes.
 infra/deploy.sh
 ```
 
-It builds the image from your working copy, applies Terraform (which asks first) and prints the address. If the first run fails with `PERMISSION_DENIED` on the build, run it again: a new account's access takes a minute to work.
+It builds the images from your working copy, applies Terraform (which asks first) and prints the address. If the first run fails with `PERMISSION_DENIED` on the build, run it again: a new account's access takes a minute to work.
 
 ```bash
 terraform -chdir=infra output -raw dashboard_password
@@ -53,7 +54,7 @@ terraform -chdir=infra output write_keys
 
 Once set up, every merge to `main` goes live by itself after its checks pass. **Actions → CI → Run workflow** does the same by hand.
 
-It puts a new image on Cloud Run and nothing else. After a change in `infra/` or `terraform.tfvars`, run `infra/deploy.sh` as well; the job warns when a merge touched `infra/`. A version that does not start never gets visitors: the one before keeps running.
+It puts new images on Cloud Run and nothing else, the camera's only when `camera/` changed. After a change in `infra/` or `terraform.tfvars`, run `infra/deploy.sh` as well; the job warns when a merge touched `infra/`. A version that does not start never gets visitors: the one before keeps running.
 
 1. Set `github_repository_id` in `terraform.tfvars` (`gh api repos/OWNER/REPO --jq .id`) and run `infra/deploy.sh`. No key is made: Google accepts only runs of that repository's `main` branch.
 2. Give the job its addresses, and turn it on:
