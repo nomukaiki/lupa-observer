@@ -224,9 +224,8 @@ function filters(known, platforms) {
     row.append(el("select", { id: "platform", "aria-label": "Platform", onchange: (e) => go({ platform: e.target.value }) },
       ...options([["", "All platforms"], ...platforms.map((p) => [p, PLATFORMS[p] ?? p])], platform)));
   }
-  const known = apps.find((a) => a.id === app);
   // An app without data has the prompt on its page.
-  if (known?.lastEventAt) row.append(el("button", { id: "setup", type: "button", onclick: () => openSetup(known) }, "Setup prompt"));
+  if (known.lastEventAt) row.append(el("button", { id: "setup", type: "button", onclick: () => openSetup(known) }, "Setup prompt"));
   return row;
 }
 
