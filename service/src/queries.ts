@@ -1,4 +1,5 @@
 import type { Params, Store } from "./clickhouse.ts";
+import { APPLICATION, applicationOf } from "./applications.ts";
 import type { AppConfig } from "./config.ts";
 import { listPictures } from "./pictures.ts";
 
@@ -11,8 +12,8 @@ export interface Filter {
   range: Range;
   /** IANA name; decides where a day starts. */
   timezone: string;
-  /** Empty: every platform. */
-  platform: string;
+  /** One of the app's applications, as in applications.ts. Empty: all of them. */
+  part: string;
 }
 
 export interface Totals {
@@ -40,7 +41,8 @@ export interface Overview {
   previous: Totals;
   series: Point[];
   breakdowns: Record<Dimension, Row[]>;
-  platforms: string[];
+  /** The same period by application, those with the most people first. */
+  parts: (Totals & { id: string })[];
 }
 
 export interface Live {
@@ -54,6 +56,10 @@ export interface AppSummary {
   id: string;
   name: string;
   activeNow: number;
+  /** The types of application its owner says it has, as in applications.ts. */
+  types: string[];
+  /** Those, and any other that has sent something. */
+  parts: { id: string; activeNow: number; lastEventAt: number | null }[];
   users: number;
   events: number;
   lastEventAt: number | null;
@@ -121,11 +127,11 @@ const PEOPLE = `
     GROUP BY anonymous_id
   ),
   e AS (
-    SELECT ev.*, multiIf(user_id != '', user_id, known_user != '', known_user, anonymous_id) AS person
+    SELECT ev.*, multiIf(user_id != '', user_id, known_user != '', known_user, anonymous_id) AS person, ${APPLICATION} AS part
     FROM events AS ev FINAL
     LEFT JOIN identities ON ev.anonymous_id = identities.anonymous_id
     WHERE workspace_id = {workspace:String} AND app_id = {app:String}
-      AND ({platform:String} = '' OR platform = {platform:String})
+      AND ({part:String} = '' OR part = {part:String})
   )`;
 
 const TOTALS = `
@@ -161,7 +167,7 @@ export async function overview(store: Store, filter: Filter): Promise<Overview> 
   const params: Params = {
     workspace: filter.workspace,
     app: filter.app,
-    platform: filter.platform,
+    part: filter.part,
     tz: filter.timezone,
     days: RANGES[filter.range],
   };
@@ -169,7 +175,7 @@ export async function overview(store: Store, filter: Filter): Promise<Overview> 
   const totals = (where: string) => store.query<Totals>(`WITH ${PEOPLE} SELECT ${TOTALS} FROM e WHERE ${where}`, params);
   const dimensions = Object.keys(DIMENSIONS) as Dimension[];
 
-  const [current, previous, series, platforms, ...rows] = await Promise.all([
+  const [current, previous, series, parts, ...rows] = await Promise.all([
     totals(`event_time >= ${p.since}`),
     // The same stretch one period earlier, up to the same time of day: today is
     // never complete, so comparing with a complete day would always look like a fall.
@@ -184,11 +190,7 @@ export async function overview(store: Store, filter: Filter): Promise<Overview> 
        SELECT ${p.output} AS t, users, views FROM buckets ORDER BY bucket`,
       params,
     ),
-    store.query<{ platform: string }>(
-      `SELECT DISTINCT platform FROM events
-       WHERE workspace_id = {workspace:String} AND app_id = {app:String} ORDER BY platform`,
-      { workspace: filter.workspace, app: filter.app },
-    ),
+    store.query<Totals & { id: string }>(`WITH ${PEOPLE} SELECT part AS id, ${TOTALS} FROM e WHERE event_time >= ${p.since} GROUP BY part ORDER BY users DESC, events DESC, id`, params),
     ...dimensions.map((d) =>
       store.query<Row>(
         `WITH ${PEOPLE}
@@ -204,7 +206,7 @@ export async function overview(store: Store, filter: Filter): Promise<Overview> 
     current: current[0]!,
     previous: previous[0]!,
     series,
-    platforms: platforms.map((r) => r.platform),
+    parts,
     breakdowns: Object.fromEntries(dimensions.map((d, i) => [d, rows[i]!])) as Record<Dimension, Row[]>,
   };
 }
@@ -216,7 +218,7 @@ export async function screens(store: Store, filter: Filter): Promise<Screen[]> {
   const params: Params = {
     workspace: filter.workspace,
     app: filter.app,
-    platform: filter.platform,
+    part: filter.part,
     tz: filter.timezone,
     days: RANGES[filter.range],
   };
@@ -302,8 +304,8 @@ export async function pictureStates(store: Store, workspace: string, app: string
   });
 }
 
-export async function live(store: Store, filter: Pick<Filter, "workspace" | "app" | "platform">): Promise<Live> {
-  const params: Params = { workspace: filter.workspace, app: filter.app, platform: filter.platform };
+export async function live(store: Store, filter: Pick<Filter, "workspace" | "app" | "part">): Promise<Live> {
+  const params: Params = { workspace: filter.workspace, app: filter.app, part: filter.part };
   const [totals, minutes] = await Promise.all([
     store.query<{ users: number; last: number }>(
       `WITH ${PEOPLE}
@@ -345,6 +347,9 @@ export async function changes(store: Store, workspace: string): Promise<Record<s
        UNION ALL
        SELECT app_id AS id, concat('pictures ', toString(count()), ' ', toString(toUnixTimestamp64Milli(max(updated_at)))) AS part
        FROM pictures WHERE workspace_id = {workspace:String} GROUP BY app_id
+       UNION ALL
+       SELECT app_id AS id, concat('applications ', toString(toUnixTimestamp64Milli(max(updated_at)))) AS part
+       FROM applications WHERE workspace_id = {workspace:String} GROUP BY app_id
      ) GROUP BY id`,
     { workspace },
   );
@@ -353,37 +358,48 @@ export async function changes(store: Store, workspace: string): Promise<Record<s
 
 /** Every configured app, also those that have not sent anything yet. */
 export async function apps(store: Store, workspace: string, configured: AppConfig[]): Promise<AppSummary[]> {
-  const rows = await store.query<Omit<AppSummary, "name" | "site" | "writeKey" | "origins">>(
+  // For each app a row for all of it, and one for each of its parts.
+  const found = store.query<Pick<AppSummary, "id" | "activeNow" | "users" | "events" | "lastEventAt"> & { part: string; whole: number }>(
     `WITH identities AS (
        SELECT app_id, anonymous_id, argMax(user_id, event_time) AS known_user
        FROM events WHERE workspace_id = {workspace:String} AND user_id != '' AND anonymous_id != ''
        GROUP BY app_id, anonymous_id
      ),
+     settings AS (
+       SELECT app_id, argMax(types, updated_at) AS types, argMax(website, updated_at) AS website FROM applications
+       WHERE workspace_id = {workspace:String} GROUP BY app_id
+     ),
+     placed AS (
+       SELECT ev.*, ${applicationOf("types", "website")} AS part
+       FROM events AS ev FINAL
+       LEFT JOIN settings ON ev.app_id = settings.app_id
+       WHERE workspace_id = {workspace:String}
+     ),
      e AS (
        SELECT ev.*, multiIf(user_id != '', user_id, known_user != '', known_user, anonymous_id) AS person
-       FROM events AS ev FINAL
+       FROM placed AS ev
        LEFT JOIN identities ON ev.app_id = identities.app_id AND ev.anonymous_id = identities.anonymous_id
-       WHERE workspace_id = {workspace:String}
      )
-     SELECT app_id AS id,
+     SELECT app_id AS id, part, grouping(part) AS whole,
             uniqExactIf(person, event_time > now() - INTERVAL 5 MINUTE) AS activeNow,
             uniqExactIf(person, event_time > now() - INTERVAL 7 DAY) AS users,
             countIf(event_time > now() - INTERVAL 7 DAY AND event_type != 'identify') AS events,
             toUnixTimestamp(max(received_at)) AS lastEventAt
-     FROM e GROUP BY app_id`,
+     FROM e GROUP BY GROUPING SETS ((app_id), (app_id, part)) ORDER BY id, part`,
     { workspace },
   );
-  const byId = new Map(rows.map((r) => [r.id, r]));
-  return configured.map(({ id, name, site, writeKey, origins }) => ({
-    id,
-    activeNow: 0,
-    users: 0,
-    events: 0,
-    lastEventAt: null,
-    ...byId.get(id),
-    name,
-    site: site ?? null,
-    writeKey,
-    origins,
-  }));
+  const [rows, said] = await Promise.all([
+    found,
+    store.query<{ id: string; types: string[] }>("SELECT app_id AS id, types FROM applications FINAL WHERE workspace_id = {workspace:String}", { workspace }),
+  ]);
+  return configured.map(({ id, name, site, writeKey, origins }) => {
+    const mine = rows.filter((r) => r.id === id);
+    const { activeNow = 0, users = 0, events = 0, lastEventAt = null } = mine.find((r) => r.whole) ?? {};
+    const types = said.find((s) => s.id === id)?.types ?? [];
+    const parts = mine.filter((r) => !r.whole).map((r) => ({ id: r.part, activeNow: r.activeNow, lastEventAt: r.lastEventAt }));
+    for (const type of types) {
+      if (!parts.some((p) => p.id === type)) parts.push({ id: type, activeNow: 0, lastEventAt: null });
+    }
+    return { id, name, activeNow, users, events, lastEventAt, types, parts, site: site ?? null, writeKey, origins };
+  });
 }

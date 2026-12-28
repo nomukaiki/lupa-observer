@@ -26,18 +26,22 @@ async function open(t: TestContext, address = "/?app=site") {
   t.after(() => assert.deepEqual(errors, []));
 
   /** What the server knows. `views` of the screens are by page, most used first. */
-  const state = { views: 10, other: 1, status: 200, screens: [["/", 7], ["/about", 3]] as [string, number][], asked: [] as string[] };
+  const state = { views: 10, other: 1, status: 200, screens: [["/", 7], ["/about", 3]] as [string, number][], asked: [] as string[], parts: [] as string[], types: [] as string[], website: [] as string[], params: "" };
   const day = (n: number) => `2026-12-${String(n).padStart(2, "0")}`;
   const answers: Record<string, () => unknown> = {
     changes: () => ({ site: `events ${state.views}`, ios: `events ${state.other}` }),
-    apps: () => [["site", "Site", state.views], ["ios", "iOS app", state.other]].map(([id, title, events]) => ({
-      id, name: title, activeNow: events, users: events, events, lastEventAt: 1_800_000_000, site: null, writeKey: "lw_x", origins: [], camera: false,
+    apps: () => [["site", "Site", state.views], ["ios", "iOS app", state.other], ["none", "New app", 0]].map(([id, title, events]) => ({
+      id, name: title, activeNow: events, users: events, events, lastEventAt: events ? 1_800_000_000 : null, site: null, writeKey: "lw_x", origins: [], camera: false,
+      types: id === "ios" ? [] : state.types,
+      parts: id === "ios" ? [] : [...new Set([...(id === "site" ? state.parts : []), ...state.types])].map((part) => ({ id: part, activeNow: 2, lastEventAt: id === "site" && state.parts.includes(part) ? 1_800_000_000 : null })),
     })),
+    applications: () => ({ types: state.types, website: state.website, seen: ["/", "/home", "/blog/a"].map((page) => ({ page, views: 1 })) }),
     live: () => ({ activeUsers: state.views, minutes: Array(30).fill(state.views), lastEventAt: 1_800_000_000 }),
     overview: () => {
       const totals = { users: state.views, sessions: state.views, views: state.views, events: state.views };
       return {
-        current: totals, previous: totals, platforms: ["web"],
+        current: totals, previous: totals,
+        parts: state.parts.map((id) => ({ id, n: ["website", "ios", "macos"].indexOf(id) + 1 })).map(({ id, n }) => ({ id, users: n, sessions: n, views: n, events: n })),
         series: Array.from({ length: 7 }, (_, i) => ({ t: day(i + 1), users: state.views, views: i === 6 ? state.views : 5 })),
         breakdowns: Object.fromEntries(["event", "page", "referrer", "country", "os", "browser", "device", "app_version"].map((d) => [d, [{ name: `${d} name`, users: state.views, events: state.views }]])),
       };
@@ -47,6 +51,11 @@ async function open(t: TestContext, address = "/?app=site") {
   await page.route("**/api/**", async (route) => {
     const what = new URL(route.request().url()).pathname.replace("/api/", "");
     state.asked.push(what);
+    if (what === "overview") state.params = new URL(route.request().url()).search;
+    if (what === "applications" && route.request().method() === "PUT") {
+      Object.assign(state, route.request().postDataJSON());
+      state.parts = state.parts.flatMap((part) => (part === "ios" ? part : state.types.filter((type) => type.startsWith("web"))));
+    }
     if (state.status !== 200) return route.fulfill({ status: state.status, json: { error: "Not now" } });
     if (what === "picture") {
       return route.request().method() === "GET" ? route.fulfill({ contentType: "image/png", body: PIXEL }) : route.fulfill({ status: 415, json: { error: "Not a picture" } });
@@ -202,6 +211,85 @@ describe("an open dashboard", { concurrency: 4 }, () => {
     await look("visible");
     await quiet();
     assert.equal(await views(page).textContent(), "16");
+  });
+
+  test("the applications of an app are listed under it, and compared", async (t) => {
+    const { page, state, pass, quiet } = await open(t);
+    assert.equal(await page.locator("nav ul ul, .comparison").count(), 0, "a single one is not listed");
+    state.parts = ["ios", "macos", "website"];
+    state.types = ["ios", "macos", "website", "watchos"];
+    state.views = 17;
+    await pass(5);
+    const names = page.locator("nav ul ul .name");
+    assert.deepEqual(await names.allTextContents(), ["Website", "iOS app", "Mac app", "Watch app"]);
+    assert.deepEqual(await page.locator(".comparison tbody tr").evaluateAll((rows) => rows.map((r) => (r as unknown as { innerText: string }).innerText.split(/\s*\t\s*/))), [
+      ["Mac app", "3", "3", "3", "3"], ["iOS app", "2", "2", "2", "2"], ["Website", "1", "1", "1", "1"], ["Watch app", "0", "0", "0", "0"],
+    ]);
+    await page.click('[id="nav-site/ios"]');
+    await quiet();
+    assert.match(page.url(), /app=site.*&part=ios/);
+    assert.match(state.params, /part=ios/);
+    assert.equal(await page.locator("h1").textContent(), "Site · iOS app");
+    assert.equal(await page.locator("nav [aria-current]").textContent(), "iOS app2 active now");
+    assert.equal(await page.locator(".comparison, #tab-search").count(), 0, "a search engine does not list an iPhone app");
+
+    await page.click('[id="nav-site/watchos"]');
+    await quiet();
+    assert.equal(await page.locator("main h2").first().textContent(), "Nothing from the Watch app of Site yet");
+    assert.match(await page.locator("main .prompt code").textContent() ?? "", /This is about an Apple Watch app\./);
+    await page.goBack();
+    await quiet();
+    assert.equal(await page.locator("h1").textContent(), "Site · iOS app");
+    await page.click("#nav-ios");
+    await quiet();
+    assert.doesNotMatch(page.url(), /part=/);
+    assert.equal(await names.count(), 0);
+  });
+
+  test("an app's owner says what it consists of, while new data keeps coming in", async (t) => {
+    const { page, state, pass, quiet } = await open(t);
+    state.parts = ["ios", "web"];
+    state.views = 18;
+    await pass(5);
+    await page.click("#applications");
+    const box = (name: string) => page.locator(`dialog input[data-page="${name}"]`);
+    assert.deepEqual([await page.isChecked("#type-ios"), await page.isChecked("#type-website"), await page.isVisible("#website-pages")], [true, true, false]);
+    await page.click("#type-web-app");
+    await box("/").click();
+    assert.equal(await box("/").isChecked(), true);
+    await page.locator("#website-pages").press("Control+End");
+    await page.locator("#website-pages").pressSequentially("\n/blog/*");
+    state.views = 19;
+    await pass(5);
+    assert.equal(await views(page).textContent(), "19", "the page behind the window is up to date");
+    assert.deepEqual([await box("/").isChecked(), await box("/blog/a").isChecked(), await box("/home").isChecked()], [true, true, false]);
+    assert.equal(await box("/blog/a").isDisabled(), true);
+    assert.equal(await page.locator("#website-count").textContent(), "Website: 2. Web app: 1.");
+    await page.click("dialog button[type=submit]");
+    await quiet();
+    assert.equal(await page.locator("dialog").count(), 0);
+    assert.deepEqual([state.types, state.website], [["website", "web-app", "ios"], ["/", "/blog/*"]]);
+    assert.deepEqual(await page.locator("nav ul ul .name").allTextContents(), ["Website", "Web app", "iOS app"]);
+
+    await page.click('[id="nav-site/website"]');
+    await quiet();
+    await page.click("#applications");
+    await page.click("#type-website");
+    await page.click("dialog button[type=submit]");
+    await quiet();
+    assert.equal(await page.locator("h1").textContent(), "Site", "an application that is gone gives way to the whole");
+  });
+
+  test("saying what an app without data consists of changes its prompt", async (t) => {
+    const { page, state, quiet } = await open(t, "/?app=none");
+    const prompt = page.locator("main .prompt code");
+    assert.match(await prompt.textContent() ?? "", /Find every website and every app/);
+    await page.click("#applications");
+    await page.click("#type-ios");
+    await page.click("dialog button[type=submit]");
+    await quiet();
+    assert.deepEqual(state.types, ["ios"]);
+    assert.match(await prompt.textContent() ?? "", /This is about an iPhone and iPad app\./);
   });
 
   test("the list of all apps is kept up to date as well", async (t) => {

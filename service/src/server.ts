@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import type { IncomingMessage, RequestListener, ServerResponse } from "node:http";
+import { parseSettings, readSettings, saveSettings, webPages } from "./applications.ts";
 import { PasswordCheck, pictureKey, same, Sessions } from "./auth.ts";
 import { NoPicture, pageAddress, takePicture } from "./camera.ts";
 import type { Store } from "./clickhouse.ts";
@@ -50,6 +51,7 @@ export function createHandler(config: Config, store: Store): RequestListener {
     "/screens.js": page("screens.js", "text/javascript; charset=utf-8"),
     "/setup.js": page("setup.js", "text/javascript; charset=utf-8"),
     "/prompt.js": page("prompt.js", "text/javascript; charset=utf-8"),
+    "/applications.js": page("applications.js", "text/javascript; charset=utf-8"),
     "/morph.js": page("morph.js", "text/javascript; charset=utf-8"),
     "/heat.js": page("heat.js", "text/javascript; charset=utf-8"),
     "/chart.js": page("chart.js", "text/javascript; charset=utf-8"),
@@ -186,6 +188,18 @@ export function createHandler(config: Config, store: Store): RequestListener {
     }).end(image);
   }
 
+  /** Which applications an app consists of. */
+  async function applications(req: IncomingMessage, res: ServerResponse, app: AppConfig): Promise<void> {
+    if (req.method !== "PUT") {
+      const [settings, seen] = await Promise.all([readSettings(store, config.workspace, app.id), webPages(store, config.workspace, app.id)]);
+      return send(res, 200, { ...settings, seen });
+    }
+    const settings = parseSettings(await readBody(req, 256 * 1024));
+    if (!settings) throw new HttpError(400, "Say which types of application there are, and up to 200 pages of the website");
+    await saveSettings(store, config.workspace, app.id, settings);
+    send(res, 200, { ok: true });
+  }
+
   /** For an app's own project, which sends pictures of the screens the camera cannot see. */
   async function projectPictures(req: IncomingMessage, res: ServerResponse, url: URL): Promise<void> {
     const given = /^Bearer (\S+)$/.exec(req.headers.authorization ?? "")?.[1] ?? "";
@@ -239,10 +253,11 @@ export function createHandler(config: Config, store: Store): RequestListener {
     const app = url.searchParams.get("app") ?? "";
     const known = config.apps.find((a) => a.id === app);
     if (!known) throw new HttpError(404, "Unknown app");
-    const platform = url.searchParams.get("platform") ?? "";
-    if (url.pathname === "/api/picture") return picture(req, res, url, known, platform);
+    if (url.pathname === "/api/picture") return picture(req, res, url, known, url.searchParams.get("platform") ?? "");
+    if (url.pathname === "/api/applications") return applications(req, res, known);
+    const part = url.searchParams.get("part") ?? "";
     if (url.pathname === "/api/live") {
-      send(res, 200, await live(store, { workspace: config.workspace, app, platform }));
+      send(res, 200, await live(store, { workspace: config.workspace, app, part }));
       return;
     }
     if (url.pathname === "/api/overview" || url.pathname === "/api/screens") {
@@ -251,7 +266,7 @@ export function createHandler(config: Config, store: Store): RequestListener {
       const timezone = url.searchParams.get("tz") ?? "UTC";
       if (!isTimezone(timezone)) throw new HttpError(400, "Unknown time zone");
       const answer = url.pathname === "/api/screens" ? screens : overview;
-      send(res, 200, await answer(store, { workspace: config.workspace, app, platform, range: range as Range, timezone }));
+      send(res, 200, await answer(store, { workspace: config.workspace, app, part, range: range as Range, timezone }));
       return;
     }
     throw new HttpError(404, "Not found");
@@ -287,7 +302,8 @@ export function createHandler(config: Config, store: Store): RequestListener {
       return searchApi(req, res, url);
     }
     const changesPicture = path === "/api/picture" && ["PUT", "POST", "DELETE"].includes(req.method ?? "");
-    if (req.method !== "GET" && req.method !== "HEAD" && !changesPicture) throw new HttpError(405, "Method not allowed");
+    const changesApplications = path === "/api/applications" && req.method === "PUT";
+    if (req.method !== "GET" && req.method !== "HEAD" && !changesPicture && !changesApplications) throw new HttpError(405, "Method not allowed");
 
     // Not /healthz: Cloud Run reserves some paths ending in "z" and answers them itself.
     if (path === "/health") return send(res, 200, { ok: true, version: VERSION, commit: COMMIT });

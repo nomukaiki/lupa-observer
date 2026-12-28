@@ -64,6 +64,8 @@ nav a {
 }
 nav a:hover { color: var(--ink); background: var(--hover); }
 nav a[aria-current] { color: var(--ink); background: var(--selected); font-weight: 600; }
+nav .open > a { color: var(--ink); font-weight: 600; }
+nav li ul { margin: 2px 0 6px 10px; padding: 0 0 0 8px; border-left: 1px solid var(--grid); }
 nav a:focus-visible { outline-offset: -2px; }
 nav .name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 nav .active { position: relative; display: flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 400; font-variant-numeric: tabular-nums; }
@@ -73,6 +75,8 @@ nav .active::before { content: ""; width: 7px; height: 7px; border-radius: 50%; 
   nav { z-index: 1; margin: 0 -20px; overflow: auto hidden; scrollbar-width: none; background: var(--page); }
   nav ul { display: flex; gap: 4px; width: max-content; padding: 6px 10px; }
   nav a { min-height: 40px; }
+  nav li { display: flex; }
+  nav li ul { margin: 0 4px; padding: 0 0 0 4px; }
   nav .name { max-width: 220px; }
 }
 body > footer { margin: 0 20px 24px; text-align: center; font-size: 12px; color: var(--ink-2); }
@@ -80,7 +84,7 @@ body > footer a { color: inherit; text-decoration: none; }
 body > footer a:hover { text-decoration: underline; }
 .card { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 16px; min-width: 0; }
 
-select, input, button {
+input, button, textarea {
   font: inherit; color: inherit; background: var(--surface);
   border: 1px solid var(--axis); border-radius: 7px; min-height: 36px; padding: 0 10px;
 }
@@ -184,15 +188,29 @@ tbody tr + tr > * { border-top: 1px solid var(--grid); }
 .bars progress::-webkit-progress-value { background: var(--series); border-radius: 0 3px 3px 0; }
 .bars progress::-moz-progress-bar { background: var(--series); border-radius: 0 3px 3px 0; }
 
+.comparison { margin-bottom: 12px; }
+.comparison .num { width: 84px; }
+.comparison table { min-width: 480px; }
+.comparison > p { margin: 8px 0 0; }
+
 .message { max-width: 60ch; }
 #setup { margin-left: auto; }
-.setup-dialog { width: min(760px, 94vw); }
-.setup-dialog > .scroll { background: none; }
+#applications + #setup { margin-left: 0; }
+.setup-dialog, .applications-dialog { width: min(760px, 94vw); }
+.setup-dialog > .scroll, .applications-dialog > .scroll { background: none; }
+.applications-dialog h3 { margin: 16px 0 4px; font-size: 14px; }
+.applications-dialog .types label { display: block; margin-top: 6px; }
+.applications-dialog p { margin: 0 0 12px; }
+.applications-dialog .pick { max-height: 40vh; margin-bottom: 16px; overflow-y: auto; border: 1px solid var(--border); border-radius: 7px; }
+.applications-dialog .pick label { display: flex; gap: 10px; align-items: center; min-height: 36px; padding: 0 12px; cursor: pointer; }
+.applications-dialog .pick label + label { border-top: 1px solid var(--grid); }
+.applications-dialog .pick .name { flex: 1; overflow-wrap: anywhere; }
+.applications-dialog textarea { display: block; width: 100%; padding: 8px 10px; resize: vertical; }
 .prompt > p:first-child { margin-top: 0; }
 .message .prompt > p:first-child { margin-top: 8px; }
 .prompt label { display: block; margin-top: 6px; }
 .prompt input { min-height: 0; vertical-align: -2px; }
-.prompt .copy { display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: center; margin-top: 14px; }
+.copy { display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: center; margin-top: 14px; }
 .prompt pre { max-height: 45vh; margin: 8px 0 0; overflow-y: auto; font-size: 12px; }
 button.primary { background: var(--action); border-color: var(--action); color: #fff; font-weight: 600; }
 pre { white-space: pre-wrap; overflow-wrap: anywhere; padding: 12px; background: var(--page); border: 1px solid var(--border); border-radius: 7px; }
