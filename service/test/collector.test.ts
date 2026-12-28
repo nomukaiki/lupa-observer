@@ -8,7 +8,8 @@ import { createConnectTransport, createGrpcWebTransport } from "@connectrpc/conn
 import type { Store } from "../src/clickhouse.ts";
 import { COLLECT_PATH } from "../src/collector.ts";
 import { CollectorService, CollectRequestSchema, EventType } from "../src/gen/lupa/v1/collector_pb.js";
-import { CHROME, post, serve } from "./helpers.ts";
+import { PER_ADDRESS } from "../src/limits.ts";
+import { CHROME, post, serve, testConfig } from "./helpers.ts";
 
 function memoryStore() {
   const tables: Record<string, Record<string, unknown>[]> = { events: [], taps: [] };
@@ -144,4 +145,28 @@ test("what the Swift SDK writes is what the contract says", async () => {
     ],
     taps: [{ id: "t-1", timestamp: at, page: "Trips", x: 0, y: 0.75 }],
   }));
+});
+
+test("both ways in share the limits", async (t) => {
+  t.mock.method(console, "warn", () => {});
+  const { store, tables } = memoryStore();
+  const base = await serve(t, store, testConfig({ proxyKey: "test-proxy-key" }));
+  const headers = { "X-Visitor-Address": "203.0.113.7", "X-Proxy-Key": "test-proxy-key" };
+  const hundred = (prefix: string) => Array.from({ length: 100 }, (_, i) => event(`${prefix}-${i}`));
+  const json = { write_key: "lw_ios_key", context: { platform: "ios" }, events: hundred("j").map(({ id }) => ({ id, type: "track", name: "signup", timestamp: new Date().toISOString(), anonymous_id: "a" })) };
+  // All but 50 of what one address may send, so that a batch of 100 is refused once it has been read.
+  assert.equal((await send(base, bytes(batch({ events: hundred("first").slice(50) })), headers)).status, 200);
+  assert.equal((await post(base, json, headers)).status, 202);
+  for (let i = 1; i < PER_ADDRESS.burst / 200; i++) {
+    assert.equal((await send(base, bytes(batch({ events: hundred(`c${i}`) })), headers)).status, 200);
+    assert.equal((await post(base, json, headers)).status, 202);
+  }
+  const refused = await send(base, bytes(batch({ events: hundred("late") })), headers);
+  assert.equal(refused.status, 429);
+  assert.ok(Number(refused.headers.get("retry-after")) > 0);
+  assert.equal(refused.headers.get("access-control-allow-origin"), "*");
+  assert.equal((await refused.json() as { code: string }).code, "resource_exhausted");
+  assert.equal((await post(base, json, headers)).status, 429);
+  assert.equal(tables.events!.length, PER_ADDRESS.burst - 50);
+  assert.equal((await send(base, bytes(batch()), { ...headers, "X-Visitor-Address": "203.0.113.8" })).status, 200);
 });
