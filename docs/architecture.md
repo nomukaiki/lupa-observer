@@ -52,11 +52,10 @@ curl https://lupa.observer/lupa.v1.CollectorService/Collect -H 'Content-Type: ap
 
 - **Changing the contract.** Add fields; never reuse or renumber one. `npm run generate` writes the service's code from it. The SDKs' encoders are `sdk/js/src/wire.ts` and `sdk/swift/Sources/Lupa/Wire.swift`.
 - **No content type from the web SDK.** Naming one would make browsers ask for permission (a CORS preflight) before each batch, so the service takes a request without one as protobuf.
-- **The older way in**, `POST /v1/events` with JSON, stays for the copies of apps already on people's devices. They send `sdk_version` 0.1.0. It can go once this finds nobody for a few months:
+- **The older way in**, `POST /v1/events` with JSON, stays for the copies of apps already on people's devices. The SDKs before 0.2.0 use it, and so may a site with a client of its own, so the way to know that nobody does is the host's request log, not the events:
 
-  ```sql
-  SELECT app_id, sdk_name, max(received_at), uniq(anonymous_id) FROM events
-  WHERE sdk_version = '0.1.0' AND received_at > now() - INTERVAL 90 DAY GROUP BY app_id, sdk_name
+  ```bash
+  gcloud logging read 'resource.labels.service_name="lupa" httpRequest.requestUrl:"/v1/events"' --freshness=30d --limit=10 --format='value(timestamp, httpRequest.userAgent)'
   ```
 - **Sent twice, stored once.** The event id is part of the table's sorting key, `ReplacingMergeTree` drops the copies, and queries read with `FINAL`.
 - **Wrong device clocks** are corrected with `sent_at` when they are more than 5 minutes off.
