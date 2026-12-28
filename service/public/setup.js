@@ -1,18 +1,20 @@
 // Hands out the setup prompt: on the page of an app without data, and in a dialog
 // for the others, whose website or second platform may still be missing.
 import { el } from "/chart.js";
-import { setupPrompt } from "/prompt.js";
+import { screenshotPrompt, setupPrompt } from "/prompt.js";
 
 /** Remembered here, because the page's content is replaced every minute. */
-let clicks = false;
+const chosen = { clicks: false, pictures: true, only: false };
 
-/** `prefix` keeps the ids apart when the page and the dialog both show it. */
+/** `prefix` keeps the ids apart when the page and the dialog both show it. `open`: for an app that sends events already. */
 function setup(app, prefix, open = false) {
   const text = el("code");
   const details = el("details", { open }, el("summary", {}, "Read the prompt"), el("pre", {}, text));
   const status = el("span", { role: "status", class: "muted" });
   const write = () => {
-    text.textContent = setupPrompt(app, location.origin, clicks);
+    text.textContent = open && chosen.only ? screenshotPrompt(app, location.origin) : setupPrompt(app, location.origin, chosen);
+    for (const box of extras) box.disabled = open && chosen.only;
+    secret.hidden = !chosen.pictures && !(open && chosen.only);
     status.textContent = "";
   };
   const copy = async () => {
@@ -26,10 +28,18 @@ function setup(app, prefix, open = false) {
       status.textContent = "Your browser did not allow copying. The prompt is selected: copy it from here.";
     }
   };
+  const option = (id, label) => el("label", {}, el("input", { id: `${prefix}-${id}`, type: "checkbox", checked: chosen[id], onchange: (e) => { chosen[id] = e.target.checked; write(); } }), ` ${label}`);
+  const options = [
+    ...(open ? [option("only", "Lupa is already in the project: only take and send screenshots")] : []),
+    option("clicks", "Also record where people click and tap, for the heatmaps"),
+    option("pictures", "Also take screenshots with made-up data, for the screens Lupa cannot open itself"),
+  ];
+  const extras = options.slice(-2).map((label) => label.querySelector("input"));
+  const secret = el("p", { class: "muted" }, `With screenshots, the prompt holds a secret key for the pictures of ${app.name}. Paste it only into your own project.`);
   write();
   return el("div", { class: "prompt" },
     el("p", {}, `Paste this prompt into a coding agent, such as Claude Code, in the project of ${app.name}. It adds Lupa to the websites and Apple apps it finds there. The write key is already filled in.`),
-    el("label", {}, el("input", { id: `${prefix}-clicks`, type: "checkbox", checked: clicks, onchange: (e) => { clicks = e.target.checked; write(); } }), " Also record where people click and tap, for the heatmaps"),
+    ...options, secret,
     el("div", { class: "copy" }, el("button", { id: `${prefix}-copy`, class: "primary", type: "button", onclick: copy }, "Copy the prompt"), status),
     details);
 }

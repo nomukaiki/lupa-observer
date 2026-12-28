@@ -73,7 +73,7 @@ Apps are listed in the `LUPA_APPS` setting, as JSON:
 
 Then open the app in the dashboard and copy its setup prompt. Pasted into a coding agent, such as Claude Code, in the app's project, it adds Lupa to the websites and Apple apps there, with the write key filled in. An app that already sends events has it under "Setup prompt". When the SDKs or their settings change, [`service/public/prompt.js`](service/public/prompt.js) has to change too.
 
-Once an app has sent views, its dashboard lists its screens. Lupa takes the screenshots of a website's public pages itself, from `site`. For everything else, drop a screenshot on each screen, or add several at once: a file goes to the screen it is named after. Remove one, and Lupa takes no new one until you ask.
+Once an app has sent views, its dashboard lists its screens. Lupa takes the screenshots of a website's public pages itself, from `site`. For everything else, drop a screenshot on each screen, or add several at once: a file goes to the screen it is named after. Remove one, and Lupa takes no new one until you ask. A project can also [send its own](docs/architecture.md#pictures-from-a-project), taken with made-up data: the setup prompt covers it.
 
 On your own computer that needs the camera running too, and `LUPA_CAMERA_URL` in `service/.env`:
 

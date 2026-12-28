@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { before, test } from "node:test";
 import { ClickHouse } from "../../src/clickhouse.ts";
 import { migrate } from "../../src/migrate.ts";
-import { apps, live, overview, screens, type Filter } from "../../src/queries.ts";
+import { apps, live, overview, type PictureState, screens, type Filter } from "../../src/queries.ts";
 import { batch, event, post, serve, signIn, testConfig } from "../helpers.ts";
 
 const config = testConfig({
@@ -119,6 +119,18 @@ test("a screen has its numbers, what was done on it, and its picture", async (t)
   const stored = await fetch(address, { headers });
   assert.equal(stored.headers.get("content-type"), "image/jpeg");
   assert.deepEqual(Buffer.from(await stored.arrayBuffer()), jpeg);
+
+  // The app's own project sees which screens there are, and sends one.
+  const [, { pictureKey }] = (await (await fetch(`${base}/api/apps`, { headers })).json()) as [unknown, { pictureKey: string }];
+  const project = { Authorization: `Bearer ${pictureKey}` };
+  const listed = async () => ((await (await fetch(`${base}/v1/pictures`, { headers: project })).json()) as { screens: PictureState[] }).screens;
+  const before = await listed();
+  assert.deepEqual(before.map((s) => [s.page, s.platform, s.layout, s.views, s.picture !== null]), [
+    ["Trips", "ios", "phone", 2, true], ["Settings", "ios", "phone", 1, false], ["Trips", "watchos", "", 1, false],
+  ]);
+  assert.equal((await fetch(`${base}/v1/pictures?platform=watchos&page=Trips`, { method: "PUT", body: jpeg, headers: project })).status, 200);
+  assert.deepEqual((await listed()).map((s) => s.picture !== null), [true, false, true]);
+  assert.ok((await screens(db, mine)).find((s) => s.platform === "watchos")!.picture);
 
   assert.equal((await fetch(address, { method: "DELETE", headers })).status, 200);
   assert.equal((await fetch(address, { headers })).status, 404);
