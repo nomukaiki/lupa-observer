@@ -1,5 +1,5 @@
 {
-  // The domain and ORIGIN are passed by deploy.sh.
+  // The domain, ORIGIN and PROXY_KEY are passed by deploy.sh.
   "name": "lupa",
   "main": "worker.js",
   "compatibility_date": "2026-12-01",

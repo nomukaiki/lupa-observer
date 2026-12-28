@@ -48,6 +48,8 @@ export interface Config {
   sessionKey: string;
   /** Request header holding the visitor's two-letter country, set by the proxy in front of Lupa. */
   countryHeader: string;
+  /** Shared with the proxy in front, which proves with it that the visitor's address it passes on is real. Without it, events are limited per app only. */
+  proxyKey?: string;
   /** Built browser SDK, served at /lupa.js. */
   webSdkPath: string;
   search: SearchConfig;
@@ -80,6 +82,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     signIn: parseSignIn(env),
     sessionKey,
     countryHeader: (env.LUPA_COUNTRY_HEADER ?? "cf-ipcountry").toLowerCase(),
+    ...(env.PROXY_KEY && { proxyKey: env.PROXY_KEY }),
     webSdkPath: env.LUPA_WEB_SDK_PATH ?? DEFAULT_SDK_PATH,
     search: parseSearch(env),
     ...(env.LUPA_CAMERA_URL && { camera: { url: env.LUPA_CAMERA_URL, ...(env.LUPA_CAMERA_URL.startsWith("https:") && { metadataUrl: METADATA_URL }) } }),

@@ -13,7 +13,7 @@ SDKs, browser ──HTTPS──▶ Cloud Run  lupa ──private network──�
 | Disk `lupa-clickhouse-data` | 20 GB, a snapshot at 03:00 UTC kept 14 days. Terraform refuses to delete it |
 | Network `lupa` | The machine accepts port 8123 from Cloud Run only, and SSH through IAP |
 | Artifact Registry | `lupa` for our images; `lupa-docker-hub` fetches ClickHouse, as the machine cannot reach the internet |
-| Secret Manager | ClickHouse password, dashboard password and session key, all generated, and the Google client secret and Bing key if you use them |
+| Secret Manager | ClickHouse password, dashboard password, session key and proxy key, all generated, and the Google client secret and Bing key if you use them |
 
 **Cost:** about $30 a month, nearly all of it the machine. That is an estimate: check it in the [pricing calculator](https://cloud.google.com/products/calculator), and set a budget alert.
 
@@ -110,10 +110,10 @@ There is no key to keep: Lupa signs in as its own service account.
 
 ## Your own domain
 
-A small Cloudflare Worker (`cloudflare/`) answers on the domain and passes every request to Cloud Run. The dashboard and the collector share the one address, and Cloudflare tells Lupa each visitor's country. The `run.app` address keeps working.
+A small Cloudflare Worker (`cloudflare/`) answers on the domain and passes every request to Cloud Run. The dashboard and the collector share the one address, and Cloudflare tells Lupa each visitor's country, and the address to [limit events by](../docs/architecture.md#limits), which is not stored. The `run.app` address keeps working.
 
 1. Have the domain on Cloudflare, without records on the name you will use, and sign in once with `npx wrangler login`.
-2. Run `infra/cloudflare/deploy.sh lupa.observer`. It creates the DNS record and the certificate too; the certificate can take a few minutes. Run it again only when something in `cloudflare/` changes.
+2. Run `infra/cloudflare/deploy.sh lupa.observer`. It creates the DNS record and the certificate too; the certificate can take a few minutes. Run it again only when something in `cloudflare/` or the generated `proxy-key` changes, right after `infra/deploy.sh`: until the Worker has the same key as Lupa, all its visitors share one allowance.
 3. With Google sign-in, add `https://lupa.observer/login/google/callback` to the client's redirect URIs.
 
 Workers' free plan covers 100,000 requests a day.
