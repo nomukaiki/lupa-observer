@@ -6,7 +6,7 @@ website ──lupa.js──┐
 iOS app ──Swift────┘         (service/)     events        (service/)     (service/public)
 ```
 
-One service does all of it, except for [pictures of websites](#pictures-of-websites), and one ClickHouse table holds the events. The service keeps nothing in memory between requests except failed sign-in attempts, so it can scale to zero and to several instances.
+One service does all of it, except for [pictures of websites](#pictures-of-websites), and one ClickHouse table holds the events. The service keeps nothing in memory between requests except failed sign-in attempts and short-lived answers, so it can scale to zero and to several instances.
 
 ## Decisions
 
@@ -18,6 +18,7 @@ One service does all of it, except for [pictures of websites](#pictures-of-websi
 | TypeScript on plain Node 22, no runtime dependencies | Same language as the web SDK; nothing to compile, patch or audit |
 | No Postgres yet: apps are a setting | A handful of our own apps does not need sign-up or an admin screen |
 | No queue in front of ClickHouse | A request is acknowledged only once ClickHouse has written it; until then the SDKs keep the events and send again |
+| The dashboard asks every few seconds whether anything is new, and holds no connection open | Cloud Run bills an open connection for as long as it lasts and cuts it at its time limit, and an event may reach another instance than the one a dashboard is connected to |
 | Search numbers are asked of Google and Bing when someone looks, and not stored | Google keeps 16 months itself. Storing them needs a schedule and a table, for nothing the dashboard shows |
 | Search Console sees Lupa as its own service account | No key and no sign-in to renew. A site's owner adds or removes that address in Search Console |
 | Lupa pictures public website pages itself, and the owner adds the other screens; the SDKs never take any | A capture of a real screen can hold personal data, and would change what apps must declare |
@@ -55,6 +56,17 @@ One service does all of it, except for [pictures of websites](#pictures-of-websi
 - **Wrong device clocks** are corrected with `sent_at` when they are more than 5 minutes off.
 - **People.** Once an anonymous id is seen with a user id, all its events count as that user, including those from before signing in.
 - **Tenants.** `workspace_id` comes first in the sorting key and is in every query. There is one workspace today.
+
+## New data on an open page
+
+An open dashboard asks `GET /api/changes` every 5 seconds. For each app that is a short text, made of how many events and taps the last two days have, when the last event was received, and when its pictures last changed. When it is another one than before, the page loads its numbers again. Dashboards that ask within 2 seconds of each other share one answer.
+
+- **In place.** `morph.js` changes only what differs, so scroll position, focus, an open table, a chart reading and an open dialog stay as they are.
+- **At most a tenth of the time.** After a refresh the page waits 10 times as long as it took, so an app with constant traffic does not keep the small ClickHouse machine busy.
+- **Not in the background.** A tab nobody sees asks nothing, and catches up when it is looked at.
+- **When it stops working,** because the sign-in ran out or Lupa cannot be reached, the numbers stay and the top of the page says that they are old.
+- **Once a minute anyway,** since people stop being active without sending anything. That also brings in events from more than two days ago that have only now been sent.
+- **Not the Search view.** Its numbers are by the day, and load when it is opened.
 
 ## Search
 

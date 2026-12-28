@@ -21,7 +21,11 @@ function svg(tag, attributes = {}, text) {
 
 function set(node, attributes) {
   for (const [name, value] of Object.entries(attributes)) {
-    if (name.startsWith("on")) node.addEventListener(name.slice(2), value);
+    // Kept by name, so that morph.js can hand them on.
+    if (name.startsWith("on")) {
+      node[name] = value;
+      node.handlers = [...(node.handlers ?? []), name];
+    }
     else if (value !== false && value !== undefined) node.setAttribute(name, value === true ? "" : value);
   }
 }
@@ -42,11 +46,24 @@ export function lineChart(title, unit, points) {
   const plot = el("div", { class: "plot" });
   const card = el("section", { class: "card" }, el("h2", {}, title), plot, table(title, unit, points));
   let width = 0;
+  plot.points = points;
+  plot.selected = -1;
+  /** New numbers, with the reading a person has open kept open. */
+  plot.morph = ({ points: next }) => {
+    if (JSON.stringify(next) === JSON.stringify(plot.points)) return;
+    const label = plot.points[plot.selected]?.label;
+    const focused = plot.contains(document.activeElement);
+    plot.points = next;
+    if (width === 0) return;
+    draw(plot, title, unit, next, width);
+    if (focused) plot.querySelector("svg").focus({ preventScroll: true });
+    if (label !== undefined) plot.show(next.findIndex((p) => p.label === label));
+  };
   new ResizeObserver(([entry]) => {
     const next = Math.round(entry.contentRect.width);
     if (next > 0 && next !== width) {
       width = next;
-      draw(plot, title, unit, points, width);
+      draw(plot, title, unit, plot.points, width);
     }
   }).observe(plot);
   return card;
@@ -84,9 +101,8 @@ function draw(plot, title, unit, points, width) {
   const dot = svg("circle", { class: "dot", r: 5, visibility: "hidden" });
   const tooltip = el("div", { class: "tooltip", hidden: true, role: "status" });
   root.append(cross, dot);
-  let selected = -1;
   const show = (i) => {
-    selected = i;
+    plot.selected = i;
     const visible = i >= 0;
     for (const mark of [cross, dot]) mark.setAttribute("visibility", visible ? "visible" : "hidden");
     tooltip.hidden = !visible;
@@ -110,9 +126,11 @@ function draw(plot, title, unit, points, width) {
     const move = { ArrowLeft: -1, ArrowRight: 1 }[event.key];
     if (!move) return;
     event.preventDefault();
-    show(Math.min(points.length - 1, Math.max(0, selected + move)));
+    show(Math.min(points.length - 1, Math.max(0, plot.selected + move)));
   });
   plot.replaceChildren(root, tooltip);
+  plot.selected = -1;
+  plot.show = show;
 }
 
 function table(title, unit, points) {
