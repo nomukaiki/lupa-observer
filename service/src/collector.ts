@@ -22,6 +22,7 @@ const CODES: Record<number, Code> = {
   400: Code.InvalidArgument,
   401: Code.Unauthenticated,
   403: Code.PermissionDenied,
+  429: Code.ResourceExhausted,
   503: Code.Unavailable,
 };
 const TYPES: Partial<Record<EventType, string>> = {
