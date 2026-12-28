@@ -7,6 +7,7 @@ import type { AppConfig, Config } from "./config.ts";
 import { SEARCH_RANGES, type SearchRange } from "./engines.ts";
 import { begin, CALLBACK_PATH, finish, forget } from "./google.ts";
 import { MAX_BODY_BYTES, MAX_EVENTS, toRows } from "./ingest.ts";
+import { IngestLimits, visitorAddress } from "./limits.ts";
 import { isJpeg, LAYOUTS, layoutsOf, MAX_PICTURE_BYTES, type PictureKey, readPicture, savePicture } from "./pictures.ts";
 import { apps, changes, live, overview, pictureStates, RANGES, screens, type Range } from "./queries.ts";
 import { Search, type Site } from "./search.ts";
@@ -26,9 +27,12 @@ const PAGE_HEADERS = {
 
 class HttpError extends Error {
   readonly status: number;
-  constructor(status: number, message: string) {
+  /** Seconds after which the same request may work. */
+  readonly retryAfter: number | undefined;
+  constructor(status: number, message: string, retryAfter?: number) {
     super(message);
     this.status = status;
+    this.retryAfter = retryAfter;
   }
 }
 
@@ -40,6 +44,7 @@ export function createHandler(config: Config, store: Store): RequestListener {
     ? new Sessions(config.sessionKey, `google ${config.signIn.google.clientId}`, (who) => google!.allowedEmails.includes(who))
     : new Sessions(config.sessionKey, `password ${config.signIn.password}`);
   const search = new Search(config.search);
+  const limits = new IngestLimits();
   const appsByKey = new Map(config.apps.map((app) => [app.writeKey, app]));
   const page = (file: string, type: string) => ({ body: readFileSync(new URL(file, PUBLIC)), type });
   const assets: Record<string, { body: Buffer; type: string }> = {
@@ -88,6 +93,8 @@ export function createHandler(config: Config, store: Store): RequestListener {
       return;
     }
     if (req.method !== "POST") throw new HttpError(405, "Use POST");
+    const address = visitorAddress(req, config.proxyKey);
+    notTooMany(limits.arrive(address));
 
     let body: Record<string, unknown>;
     try {
@@ -105,6 +112,7 @@ export function createHandler(config: Config, store: Store): RequestListener {
     if (!Array.isArray(body.events) || body.events.length === 0 || body.events.length > MAX_EVENTS) {
       throw new HttpError(400, `events must be a list of 1 to ${MAX_EVENTS}`);
     }
+    notTooMany(limits.store(address, app.id, body.events.length));
 
     const userAgent = req.headers["user-agent"] ?? "";
     // Only for the web: an app's user agent starts with its own name, which may say anything.
@@ -333,9 +341,15 @@ export function createHandler(config: Config, store: Store): RequestListener {
         res.destroy();
         return;
       }
+      if (known && error.retryAfter) res.setHeader("Retry-After", String(error.retryAfter));
       send(res, known ? error.status : 500, { error: known ? error.message : "Something went wrong" });
     });
   };
+}
+
+/** The SDKs keep the events after a 429 and send them again later. */
+function notTooMany(wait: number): void {
+  if (wait > 0) throw new HttpError(429, "Too many events, send again later", wait);
 }
 
 function send(res: ServerResponse, status: number, body: unknown): void {

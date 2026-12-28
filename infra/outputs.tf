@@ -14,6 +14,12 @@ output "dashboard_password" {
   sensitive   = true
 }
 
+output "proxy_key" {
+  description = "Proves to Lupa that a request came through the Worker in cloudflare/, whose deploy.sh reads it."
+  value       = random_password.secret["proxy-key"].result
+  sensitive   = true
+}
+
 output "service_account" {
   description = "Who Lupa is to Google: add this address to a site in Search Console."
   value       = google_service_account.run.email
