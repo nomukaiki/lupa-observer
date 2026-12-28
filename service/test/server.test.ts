@@ -104,6 +104,16 @@ test("the dashboard and its data need the password", async (t) => {
   assert.equal((await fetch(base, { headers: { Cookie: cookie } })).status, 200);
 });
 
+test("dashboards that ask together whether anything is new cost one query", async (t) => {
+  let queries = 0;
+  const base = await serve(t, { insert: async () => {}, query: async <T>() => { queries++; return [{ id: "ios", version: "events 1" }] as T[]; } });
+  assert.equal((await fetch(`${base}/api/changes`)).status, 401);
+  const headers = { Cookie: await signIn(base) };
+  const answers = await Promise.all([1, 2, 3].map(async () => (await fetch(`${base}/api/changes`, { headers })).json()));
+  assert.deepEqual(answers, Array(3).fill({ ios: "events 1" }));
+  assert.equal(queries, 1);
+});
+
 test("guessing the password is slowed down", async (t) => {
   const base = await serve(t, memoryStore());
   const attempt = async () => {

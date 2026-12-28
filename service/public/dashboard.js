@@ -1,4 +1,5 @@
 import { compact, el, lineChart } from "/chart.js";
+import { morphChildren } from "/morph.js";
 import { SEARCH_RANGES, searchView } from "/search.js";
 import { screenCards } from "/screens.js";
 import { openSetup, waiting } from "/setup.js";
@@ -15,8 +16,12 @@ const LISTS = [
   ["device", "Devices"],
   ["app_version", "App versions"],
 ];
-const LIVE_MS = 10_000;
-const OVERVIEW_MS = 60_000;
+/** How often to ask whether anything is new. Only a yes loads the numbers again. */
+const CHECK_MS = 5_000;
+/** Without anything new they still change: people stop being active, and days end. */
+const DRAW_MS = 60_000;
+/** For each second a refresh took, wait this many before the next, so that a busy app cannot keep the database busy. */
+const REST = 10;
 
 const main = document.getElementById("main");
 const nav = document.getElementById("nav");
@@ -40,9 +45,62 @@ function showLoginError() {
 
 async function start() {
   window.addEventListener("popstate", render);
+  // Nobody sees a tab in the background, so it waits, and catches up as soon as it is looked at.
+  document.addEventListener("visibilitychange", check);
+  window.addEventListener("online", check);
+  setInterval(tick, 1_000);
   await render();
-  setInterval(() => document.visibilityState === "visible" && refreshLive(), LIVE_MS);
-  setInterval(() => document.visibilityState === "visible" && (view().tab ? refreshNav() : render()), OVERVIEW_MS);
+  setInterval(check, CHECK_MS);
+}
+
+let seen = {};
+let drawnAt = 0;
+let restUntil = 0;
+let checking = false;
+/** The last attempt to load what is on the page failed. */
+let broken = false;
+let failures = 0;
+/** Why the numbers have stopped changing: "", "offline" or "signed out". */
+let trouble = "";
+
+/** Asks whether anything is new and, if so, brings what is on the page up to date. */
+async function check() {
+  if (checking || document.visibilityState !== "visible" || main.classList.contains("loading")) return;
+  checking = true;
+  try {
+    const now = await get("/api/changes", {}, "GET", true);
+    const { app, tab } = view();
+    const some = JSON.stringify(now) !== JSON.stringify(seen);
+    const due = Date.now() - drawnAt >= DRAW_MS;
+    // Replacing something between press and release would lose the click.
+    if ((some || due || broken) && Date.now() >= restUntil && !document.querySelector("main :active, nav :active")) {
+      const started = Date.now();
+      // The Search view counts in days, and is loaded when it is opened.
+      const here = broken || (!tab && (!app || now[app] !== seen[app] || due));
+      if (here) await render({ quiet: true });
+      else await refreshNav();
+      seen = now;
+      restUntil = Date.now() + (Date.now() - started) * REST;
+    }
+    failures = 0;
+    trouble = "";
+  } catch (error) {
+    // One failure can be a hiccup, such as a new version taking over.
+    if (error instanceof SignedOut) trouble = "signed out";
+    else if (++failures > 1) trouble = "offline";
+  } finally {
+    checking = false;
+    tick();
+  }
+}
+
+/** Keeps "12 s ago" true between refreshes. */
+function tick() {
+  showFreshness();
+  for (const node of document.querySelectorAll("[data-ago]")) {
+    const text = ago(Number(node.dataset.ago));
+    if (node.textContent !== text) node.textContent = text;
+  }
 }
 
 function view() {
@@ -60,9 +118,13 @@ function address(change) {
   return `?${new URLSearchParams(Object.entries({ ...view(), ...change }).filter(([, value]) => value))}`;
 }
 
-async function get(path, params = {}, method = "GET") {
-  const response = await fetch(`${path}?${new URLSearchParams(params)}`, { method });
+class SignedOut extends Error {}
+
+/** `quiet`: nobody asked for this, so it must not take them to another page, nor wait forever. */
+async function get(path, params = {}, method = "GET", quiet = false) {
+  const response = await fetch(`${path}?${new URLSearchParams(params)}`, { method, ...(quiet && { signal: AbortSignal.timeout(30_000) }) });
   if (response.status === 401) {
+    if (quiet) throw new SignedOut();
     location.assign("/login");
     return new Promise(() => {}); // The page is on its way out.
   }
@@ -71,68 +133,73 @@ async function get(path, params = {}, method = "GET") {
 }
 
 let latest = 0;
-async function render() {
+/** `quiet`: a refresh nobody asked for. It does not dim the page, and throws instead of putting an error in place of the numbers. */
+async function render({ quiet = false } = {}) {
   const turn = ++latest;
   const { app, range, platform, tab } = view();
-  main.classList.add("loading");
+  if (!quiet) main.classList.add("loading");
   drawNav(); // Shows the choice at once; the numbers follow.
   try {
-    const apps = await get("/api/apps");
+    const load = (path, params) => get(path, params, "GET", quiet);
+    const apps = await load("/api/apps");
     if (turn === latest) drawNav(apps);
     const known = apps.find((a) => a.id === app);
     let content;
+    let last;
     if (!known) {
       content = home(apps);
     } else if (tab && known.site) {
       content = [filters(known, []), ...(await searchView({ app, range: searchRange(range), get, when, ago, refresh: render }))];
-      if (turn === latest) freshness.textContent = "";
     } else {
       const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
       const [data, live, screens] = await Promise.all([
-        get("/api/overview", { app, range, platform, tz }),
-        get("/api/live", { app, platform }),
-        get("/api/screens", { app, range, platform, tz }),
+        load("/api/overview", { app, range, platform, tz }),
+        load("/api/live", { app, platform }),
+        load("/api/screens", { app, range, platform, tz }),
       ]);
       content = known.lastEventAt ? product(known, data, live, screens) : [filters(known, []), waiting(known)];
-      if (turn === latest) showFreshness(live.lastEventAt);
+      last = live.lastEventAt;
     }
     // A slower answer to an older question must not replace a newer one.
     if (turn !== latest) return;
-    if (!known) freshness.textContent = "";
+    lastEventAt = last;
+    showFreshness();
+    drawnAt = Date.now();
+    broken = false;
     document.title = known ? `${known.name} · Lupa` : "Lupa";
     replace(content);
   } catch (error) {
     if (turn !== latest) return;
-    replace([el("section", { class: "card message", role: "alert" }, el("h2", {}, "The data could not be loaded"), el("p", {}, `${error.message}. Lupa tries again every minute.`))]);
+    broken = true;
+    if (quiet) throw error;
+    lastEventAt = undefined;
+    replace([el("section", { class: "card message", role: "alert" }, el("h2", {}, "The data could not be loaded"), el("p", {}, `${error.message}. Lupa keeps trying.`))]);
   } finally {
     if (turn === latest) main.classList.remove("loading");
   }
 }
 
-/** Swaps the content and, across a refresh of the same view, keeps keyboard focus and what was opened. */
+/** After a change on the page. Its own failure is not worth more than the note at the top. */
+const refresh = () => render({ quiet: !main.classList.contains("loading") }).catch(() => check());
+
+/** Shows the content. The usage and the list of apps are changed in place; the Search view is swapped, and keeps keyboard focus and what was opened. */
 function replace(content) {
-  const focused = document.activeElement?.id;
   const { app, tab } = view();
   const shown = `${app} ${tab}`;
+  if (!tab && main.dataset.shown === shown) {
+    const focused = document.activeElement;
+    morphChildren(main, content);
+    // Moving an element takes the focus from it.
+    const again = main.contains(focused) ? focused : focused?.id && document.getElementById(focused.id);
+    if (again) again.focus({ preventScroll: true });
+    return;
+  }
+  const focused = document.activeElement?.id;
   const open = main.dataset.shown === shown ? [...main.querySelectorAll("details")].map((d) => d.open) : [];
   main.dataset.shown = shown;
   main.replaceChildren(...content);
   main.querySelectorAll("details").forEach((d, i) => { d.open = open[i] ?? false; });
   if (focused) document.getElementById(focused)?.focus();
-}
-
-async function refreshLive() {
-  const { app, platform } = view();
-  const tile = document.getElementById("live");
-  if (!app || !tile) return;
-  try {
-    const live = await get("/api/live", { app, platform });
-    if (view().app !== app || view().platform !== platform) return;
-    document.getElementById("live")?.replaceWith(liveTile(live));
-    showFreshness(live.lastEventAt);
-  } catch {
-    // The next full refresh reports it.
-  }
 }
 
 let listed = [];
@@ -142,14 +209,10 @@ function drawNav(apps = listed) {
   listed = apps;
   if (apps.length === 0) return;
   const { app } = view();
-  const focused = nav.contains(document.activeElement) ? document.activeElement.id : "";
-  const { scrollLeft, scrollTop } = nav;
   const known = apps.some((a) => a.id === app);
-  nav.replaceChildren(el("ul", {},
+  morphChildren(nav, [el("ul", {},
     el("li", {}, navLink("", "All apps", 0, !known)),
-    ...apps.map((a) => el("li", {}, navLink(a.id, a.name, a.activeNow, a.id === app)))));
-  nav.scrollTo(scrollLeft, scrollTop);
-  if (focused) document.getElementById(focused)?.focus({ preventScroll: true });
+    ...apps.map((a) => el("li", {}, navLink(a.id, a.name, a.activeNow, a.id === app))))]);
   if (shown === app) return;
   shown = app;
   // Only the list scrolls: scrollIntoView would move the page as well.
@@ -178,16 +241,22 @@ function navLink(id, name, activeNow, current) {
 
 async function refreshNav() {
   const turn = latest;
-  try {
-    const apps = await get("/api/apps");
-    if (turn === latest) drawNav(apps);
-  } catch {
-    // The next refresh tries again.
-  }
+  const apps = await get("/api/apps", {}, "GET", true);
+  if (turn !== latest) return;
+  drawNav(apps);
+  if (view().tab) drawnAt = Date.now();
 }
 
-function showFreshness(lastEventAt) {
-  freshness.textContent = lastEventAt ? `Last event ${ago(lastEventAt)}` : "No events yet";
+/** Of the app on the page: null if it has not sent any, undefined where there is no single app. */
+let lastEventAt;
+function showFreshness() {
+  const text = {
+    // In a new tab, so that this one stays as it is and carries on.
+    "signed out": ["You are signed out, so nothing new shows. ", el("a", { href: "/login", target: "_blank" }, "Sign in")],
+    offline: ["Not up to date: no answer from Lupa. Trying again."],
+  }[trouble] ?? [lastEventAt ? `Last event ${ago(lastEventAt)}` : lastEventAt === null ? "No events yet" : ""];
+  freshness.classList.toggle("stale", trouble !== "");
+  morphChildren(freshness, text.map((part) => (typeof part === "string" ? document.createTextNode(part) : part)));
 }
 
 function home(apps) {
@@ -195,7 +264,7 @@ function home(apps) {
     el("tr", {},
       el("td", {}, el("a", { href: `?app=${encodeURIComponent(a.id)}` }, a.name)),
       ...[a.activeNow, a.users, a.events].map((n) => el("td", { class: "num" }, compact(n))),
-      el("td", { class: "num" }, a.lastEventAt ? ago(a.lastEventAt) : "Never")));
+      el("td", { class: "num", "data-ago": a.lastEventAt ?? undefined }, a.lastEventAt ? ago(a.lastEventAt) : "Never")));
   const head = ["App", "Active now", "Users, 7 days", "Events, 7 days", "Last event"];
   return [
     el("h1", { class: "title" }, "All apps"),
@@ -244,7 +313,7 @@ function product(known, data, live, screens) {
     el("div", { class: "charts" },
       lineChart("Active users", "Users", points("users")),
       lineChart("Page and screen views", "Views", points("views"))),
-    ...(screens.length > 0 ? [screenCards(known, screens, PLATFORMS, render)] : []),
+    ...(screens.length > 0 ? [screenCards(known, screens, PLATFORMS, refresh)] : []),
     el("div", { class: "lists" }, ...LISTS.filter(([id]) => breakdowns[id].length > 0).map(([id, title]) => list(id, title, breakdowns[id]))),
   ];
 }

@@ -52,6 +52,8 @@ h2 { font-size: 14px; }
 a { color: inherit; }
 .brand { display: flex; align-items: center; gap: 8px; font-size: 17px; font-weight: 600; text-decoration: none; }
 .muted { color: var(--ink-2); }
+#freshness { padding-left: 16px; text-align: right; }
+#freshness.stale { color: var(--warn); }
 .unseen { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 
 nav { position: sticky; top: 0; max-height: 100vh; margin: 0 0 0 -10px; overflow-y: auto; }

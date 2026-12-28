@@ -300,6 +300,29 @@ export async function live(store: Store, filter: Pick<Filter, "workspace" | "app
   };
 }
 
+/**
+ * For each app a text that is another one once something has come in. Cheap enough
+ * to ask all the time: it reads two columns of the last two days, by event time, and
+ * the few rows about pictures. An event that is older, such as from a phone that was offline for a week, does not show here.
+ */
+export async function changes(store: Store, workspace: string): Promise<Record<string, string>> {
+  // Counted as well, because events are not always written in the order they were received.
+  const rows = await store.query<{ id: string; version: string }>(
+    `SELECT id, arrayStringConcat(arraySort(groupArray(part)), ' ') AS version FROM (
+       SELECT app_id AS id, concat('events ', toString(count()), ' ', toString(toUnixTimestamp64Milli(max(received_at)))) AS part
+       FROM events WHERE workspace_id = {workspace:String} AND toDate(event_time) >= toDate(now(), 'UTC') - 1 GROUP BY app_id
+       UNION ALL
+       SELECT app_id AS id, concat('taps ', toString(count())) AS part
+       FROM taps WHERE workspace_id = {workspace:String} AND hour >= toStartOfDay(now(), 'UTC') - INTERVAL 1 DAY GROUP BY app_id
+       UNION ALL
+       SELECT app_id AS id, concat('pictures ', toString(count()), ' ', toString(toUnixTimestamp64Milli(max(updated_at)))) AS part
+       FROM pictures WHERE workspace_id = {workspace:String} GROUP BY app_id
+     ) GROUP BY id`,
+    { workspace },
+  );
+  return Object.fromEntries(rows.map((r) => [r.id, r.version]));
+}
+
 /** Every configured app, also those that have not sent anything yet. */
 export async function apps(store: Store, workspace: string, configured: AppConfig[]): Promise<AppSummary[]> {
   const rows = await store.query<Omit<AppSummary, "name" | "site" | "writeKey" | "origins">>(

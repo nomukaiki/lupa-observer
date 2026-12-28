@@ -8,11 +8,12 @@ import { SEARCH_RANGES, type SearchRange } from "./engines.ts";
 import { begin, CALLBACK_PATH, finish, forget } from "./google.ts";
 import { MAX_BODY_BYTES, MAX_EVENTS, toRows } from "./ingest.ts";
 import { isJpeg, LAYOUTS, MAX_PICTURE_BYTES, type PictureKey, readPicture, savePicture } from "./pictures.ts";
-import { apps, live, overview, RANGES, screens, type Range } from "./queries.ts";
+import { apps, changes, live, overview, RANGES, screens, type Range } from "./queries.ts";
 import { Search, type Site } from "./search.ts";
 import { isBot } from "./useragent.ts";
 import { COMMIT, VERSION } from "./version.ts";
 
+const CHANGES_MS = 2_000;
 const PUBLIC = new URL("../public/", import.meta.url);
 const PAGE_HEADERS = {
   "Content-Security-Policy": "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; form-action 'self'; base-uri 'none'; frame-ancestors 'none'",
@@ -49,6 +50,7 @@ export function createHandler(config: Config, store: Store): RequestListener {
     "/screens.js": page("screens.js", "text/javascript; charset=utf-8"),
     "/setup.js": page("setup.js", "text/javascript; charset=utf-8"),
     "/prompt.js": page("prompt.js", "text/javascript; charset=utf-8"),
+    "/morph.js": page("morph.js", "text/javascript; charset=utf-8"),
     "/heat.js": page("heat.js", "text/javascript; charset=utf-8"),
     "/chart.js": page("chart.js", "text/javascript; charset=utf-8"),
     "/icon.svg": page("icon.svg", "image/svg+xml"),
@@ -56,6 +58,16 @@ export function createHandler(config: Config, store: Store): RequestListener {
   };
   const index = page("index.html", "text/html; charset=utf-8");
   index.body = Buffer.from(index.body.toString().replace("{{version}}", VERSION).replace("{{commit}}", COMMIT));
+  /** Every open dashboard asks this every few seconds; those that ask together share one answer. */
+  let checked: { at: number; answer: Promise<Record<string, string>> } | undefined;
+  const latestChanges = () => {
+    if (!checked || Date.now() - checked.at >= CHANGES_MS) {
+      const mine = { at: Date.now(), answer: changes(store, config.workspace) };
+      mine.answer.catch(() => { if (checked === mine) checked = undefined; });
+      checked = mine;
+    }
+    return checked.answer;
+  };
   let webSdk: Buffer | undefined;
   try {
     webSdk = readFileSync(config.webSdkPath);
@@ -199,6 +211,7 @@ export function createHandler(config: Config, store: Store): RequestListener {
       send(res, 200, found.map((a) => ({ ...a, camera: Boolean(config.camera && a.site) })));
       return;
     }
+    if (url.pathname === "/api/changes") return send(res, 200, await latestChanges());
     const app = url.searchParams.get("app") ?? "";
     const known = config.apps.find((a) => a.id === app);
     if (!known) throw new HttpError(404, "Unknown app");

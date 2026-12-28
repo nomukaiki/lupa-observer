@@ -1,0 +1,192 @@
+// The dashboard in Chromium, with invented answers from its API and a clock that the tests move.
+import assert from "node:assert/strict";
+import { after, before, describe, test, type TestContext } from "node:test";
+import { type Browser, chromium, type Page } from "playwright";
+import type { Store } from "../src/clickhouse.ts";
+import { serve, signIn } from "./helpers.ts";
+
+const NOTHING: Store = { insert: async () => {}, query: async () => [] };
+const PIXEL = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64");
+
+let browser: Browser;
+before(async () => {
+  browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH });
+});
+after(() => browser.close());
+
+async function open(t: TestContext, address = "/?app=site") {
+  const base = await serve(t, NOTHING);
+  const [name, value] = (await signIn(base)).split("=") as [string, string];
+  const context = await browser.newContext({ viewport: { width: 1200, height: 700 } });
+  t.after(() => context.close());
+  await context.addCookies([{ name, value, url: base }]);
+  const page = await context.newPage();
+  const errors: string[] = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  t.after(() => assert.deepEqual(errors, []));
+
+  /** What the server knows. `views` of the screens are by page, most used first. */
+  const state = { views: 10, other: 1, status: 200, screens: [["/", 7], ["/about", 3]] as [string, number][], asked: [] as string[] };
+  const day = (n: number) => `2026-12-${String(n).padStart(2, "0")}`;
+  const answers: Record<string, () => unknown> = {
+    changes: () => ({ site: `events ${state.views}`, ios: `events ${state.other}` }),
+    apps: () => [["site", "Site", state.views], ["ios", "iOS app", state.other]].map(([id, title, events]) => ({
+      id, name: title, activeNow: events, users: events, events, lastEventAt: 1_800_000_000, site: null, writeKey: "lw_x", origins: [], camera: false,
+    })),
+    live: () => ({ activeUsers: state.views, minutes: Array(30).fill(state.views), lastEventAt: 1_800_000_000 }),
+    overview: () => {
+      const totals = { users: state.views, sessions: state.views, views: state.views, events: state.views };
+      return {
+        current: totals, previous: totals, platforms: ["web"],
+        series: Array.from({ length: 7 }, (_, i) => ({ t: day(i + 1), users: state.views, views: i === 6 ? state.views : 5 })),
+        breakdowns: Object.fromEntries(["event", "page", "referrer", "country", "os", "browser", "device", "app_version"].map((d) => [d, [{ name: `${d} name`, users: state.views, events: state.views }]])),
+      };
+    },
+    screens: () => state.screens.map(([path, views]) => ({ page: path, platform: "web", layout: "desktop", users: views, views, clicks: views, heat: [[50, 50, views]], actions: [], picture: 1, leftOut: false })),
+  };
+  await page.route("**/api/**", async (route) => {
+    const what = new URL(route.request().url()).pathname.replace("/api/", "");
+    state.asked.push(what);
+    if (state.status !== 200) return route.fulfill({ status: state.status, json: { error: "Not now" } });
+    if (what === "picture") {
+      return route.request().method() === "GET" ? route.fulfill({ contentType: "image/png", body: PIXEL }) : route.fulfill({ status: 415, json: { error: "Not a picture" } });
+    }
+    return route.fulfill({ json: answers[what]!() });
+  });
+  await page.clock.install({ time: 1_800_000_010_000 });
+  await page.goto(base + address);
+  /** Until the page has had its answers and asks nothing more. */
+  const quiet = async () => {
+    for (let before = -1; before !== state.asked.length;) {
+      before = state.asked.length;
+      await new Promise((resolve) => setTimeout(resolve, 150));
+    }
+  };
+  /** Lets the page's clock run, and what that started finish. */
+  const pass = async (seconds: number) => {
+    for (let i = 0; i < seconds; i += 5) {
+      await page.clock.runFor(5_000);
+      await quiet();
+    }
+  };
+  await page.locator("nav a").nth(1).waitFor();
+  await pass(5);
+  state.asked = [];
+  return { page, state, pass, quiet };
+}
+
+const views = (page: Page) => page.locator(".tile", { hasText: "Page and screen views" }).locator(".value");
+
+describe("an open dashboard", { concurrency: 4 }, () => {
+  test("shows new data by itself, and loads nothing while there is none", async (t) => {
+    const { page, state, pass } = await open(t);
+    assert.equal(await views(page).textContent(), "10");
+    await pass(20);
+    assert.deepEqual([...new Set(state.asked)], ["changes"]);
+    state.views = 11;
+    await pass(5);
+    assert.equal(await views(page).textContent(), "11");
+    assert.match(await page.locator("#nav-site .active").innerText(), /^11/);
+  });
+
+  test("another app's data only changes the list of apps", async (t) => {
+    const { page, state, pass } = await open(t);
+    state.other = 25;
+    await pass(5);
+    assert.match(await page.locator("#nav-ios .active").innerText(), /^25/);
+    assert.deepEqual(state.asked, ["changes", "apps"]);
+  });
+
+  test("a refresh leaves alone what the person is doing", async (t) => {
+    const { page, state, pass } = await open(t);
+    await page.locator("details summary").nth(1).click();
+    await page.locator(".plot svg").nth(1).focus();
+    await page.keyboard.press("ArrowLeft");
+    const reading = page.locator(".plot").nth(1).locator(".tooltip");
+    assert.equal(await reading.innerText(), "5\nViews, 6 Dec");
+    // As text, because the service is not checked against a browser's types.
+    await page.evaluate(`{
+      scrollTo(0, 300);
+      window.marked = { image: document.querySelector(".picture img"), card: document.querySelector(".screen") };
+      getSelection().selectAllChildren(marked.card.querySelector("h3"));
+    }`);
+    state.views = 12;
+    // The order changes too: the marked card is now the second.
+    state.screens = [["/about", 9], ["/", 8]];
+    await pass(5);
+
+    assert.equal(await views(page).textContent(), "12");
+    assert.equal(await page.locator("details").nth(1).getAttribute("open"), "");
+    assert.equal(await page.locator("details").nth(1).locator("tbody tr").last().locator(".num").textContent(), "12");
+    assert.equal(await reading.innerText(), "5\nViews, 6 Dec");
+    assert.deepEqual(await page.locator(".screen h3").allTextContents(), ["/about", "/"]);
+    assert.deepEqual(await page.evaluate(`(({ image, card }) =>
+      [scrollY, document.activeElement.localName, card === document.querySelectorAll(".screen")[1], card.contains(image), card.querySelectorAll(".heat").length, String(getSelection())]
+    )(marked)`), [300, "svg", true, true, 1, "/"]);
+
+    await page.locator(".screen").nth(1).locator(".shot").click();
+    assert.match(await page.locator("dialog").innerText(), /\/ on Web, computer[^]*8 clicks/, "a button knows the new numbers");
+    state.views = 13;
+    await pass(5);
+    assert.equal(await views(page).textContent(), "13");
+    assert.ok(await page.locator("dialog").isVisible());
+  });
+
+  test("a message about a failed upload outlives a refresh", async (t) => {
+    const { page, state, pass } = await open(t);
+    const card = page.locator(".screen").first();
+    await card.getByRole("button", { name: "Remove" }).click();
+    await card.locator(".error").waitFor();
+    state.views = 14;
+    await pass(5);
+    assert.equal(await views(page).textContent(), "14");
+    assert.equal(await card.locator(".error").innerText(), "Not a picture.");
+  });
+
+  test("a signed-out page keeps its place, says so, and carries on after signing in", async (t) => {
+    const { page, state, pass } = await open(t);
+    state.status = 401;
+    state.views = 15;
+    await pass(5);
+    assert.match(page.url(), /app=site/);
+    assert.equal(await views(page).textContent(), "10");
+    assert.equal(await page.locator("#freshness").innerText(), "You are signed out, so nothing new shows. Sign in");
+    state.status = 200;
+    await pass(5);
+    assert.equal(await views(page).textContent(), "15");
+    assert.match(await page.locator("#freshness").innerText(), /^Last event/);
+  });
+
+  test("when Lupa cannot be reached the numbers stay, marked as old", async (t) => {
+    const { page, state, pass } = await open(t);
+    state.status = 503;
+    await pass(5);
+    assert.match(await page.locator("#freshness").innerText(), /^Last event/, "one failure is not worth a word");
+    await pass(5);
+    assert.match(await page.locator("#freshness").innerText(), /^Not up to date/);
+    assert.equal(await views(page).textContent(), "10");
+  });
+
+  test("a tab in the background asks nothing, and catches up when it is looked at", async (t) => {
+    const { page, state, pass, quiet } = await open(t);
+    const look = (how: string) => page.evaluate(`{
+      Object.defineProperty(document, "visibilityState", { value: "${how}", configurable: true });
+      document.dispatchEvent(new Event("visibilitychange"));
+    }`);
+    await look("hidden");
+    state.views = 16;
+    await pass(30);
+    assert.deepEqual(state.asked, []);
+    await look("visible");
+    await quiet();
+    assert.equal(await views(page).textContent(), "16");
+  });
+
+  test("the list of all apps is kept up to date as well", async (t) => {
+    const { page, state, pass } = await open(t, "/");
+    state.other = 31;
+    await pass(5);
+    assert.equal(await page.locator("main tbody tr").nth(1).locator("td").nth(3).textContent(), "31");
+    assert.match((await page.locator("main [data-ago]").first().textContent())!, /^2\d s ago$/);
+  });
+});
