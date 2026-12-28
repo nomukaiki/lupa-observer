@@ -3,7 +3,8 @@ import assert from "node:assert/strict";
 import { before, test } from "node:test";
 import { ClickHouse } from "../../src/clickhouse.ts";
 import { migrate } from "../../src/migrate.ts";
-import { apps, live, overview, type PictureState, screens, type Filter } from "../../src/queries.ts";
+import { savePicture } from "../../src/pictures.ts";
+import { apps, changes, live, overview, type PictureState, screens, type Filter } from "../../src/queries.ts";
 import { batch, event, post, serve, signIn, testConfig } from "../helpers.ts";
 
 const config = testConfig({
@@ -69,6 +70,27 @@ test("an app that never sent anything has zeros, not an error", async () => {
   assert.deepEqual((await overview(db, empty)).current, { users: 0, sessions: 0, views: 0, events: 0 });
   assert.equal((await live(db, empty)).lastEventAt, null);
   assert.equal((await apps(db, "nobody", config.apps))[0]!.lastEventAt, null);
+});
+
+test("the sign of a change is another one for the app that got something, and only then", async (t) => {
+  const own = { ...config, workspace: `test-${crypto.randomUUID()}` };
+  const base = await serve(t, db, own);
+  const now = () => changes(db, own.workspace);
+  assert.deepEqual(await now(), {});
+  await post(base, batch([event()]));
+  await post(base, batch([event()], { write_key: "lw_site_key" }));
+  const first = await now();
+  assert.deepEqual(Object.keys(first).sort(), ["ios", "site"]);
+  assert.deepEqual(await now(), first);
+  await post(base, batch([event()]));
+  const second = await now();
+  assert.notEqual(second.ios, first.ios);
+  assert.equal(second.site, first.site);
+  await post(base, batch([{ id: crypto.randomUUID(), type: "tap", page: "Trips", x: 0.5, y: 0.5, timestamp: new Date().toISOString() }]));
+  const third = await now();
+  assert.notEqual(third.ios, second.ios);
+  await savePicture(db, { workspace: own.workspace, app: "ios", platform: "ios", layout: "phone", page: "Trips" }, Buffer.from([0xff, 0xd8, 0xff]));
+  assert.notEqual((await now()).ios, third.ios);
 });
 
 test("names from outside cannot change a query", async () => {

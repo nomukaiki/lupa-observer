@@ -3,7 +3,7 @@
 import { el } from "/chart.js";
 import { screenshotPrompt, setupPrompt } from "/prompt.js";
 
-/** Remembered here, because the page's content is replaced every minute. */
+/** Remembered here, for the next time the prompt is shown. */
 const chosen = { clicks: false, pictures: true, only: false };
 
 /** `prefix` keeps the ids apart when the page and the dialog both show it. `open`: for an app that sends events already. */
@@ -47,13 +47,15 @@ function setup(app, prefix, open = false) {
 /** Instead of numbers, for an app that has not sent any yet. */
 export function waiting(app) {
   const snippet = `<script defer src="${location.origin}/lupa.js" data-write-key="${app.writeKey}"></script>`;
-  return el("section", { class: "card message" },
+  const section = el("section", { class: "card message" },
     el("h2", {}, `Nothing from ${app.name} yet`),
     setup(app, "waiting"),
     el("details", {}, el("summary", {}, "Add it by hand"),
       el("p", {}, "On a website, add this before </head>. Events show up here within seconds."),
       el("pre", {}, el("code", {}, snippet)),
       el("p", {}, "For an iPhone, Watch or Mac app, add the Lupa Swift package. Both are described in the repository's sdk folder.")));
+  section.morph = () => {}; // Nothing in it changes until the first event replaces it.
+  return section;
 }
 
 export function openSetup(app) {

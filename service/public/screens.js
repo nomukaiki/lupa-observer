@@ -19,6 +19,8 @@ const underWay = new Set();
 /** Asked for once already: data loaded a moment before its picture was stored still says there is none. */
 const tried = new Set();
 const problems = new Map();
+/** What came of adding several at once, and for which app. */
+let added = {};
 const queue = [];
 const AT_ONCE = 2;
 let running = 0;
@@ -57,7 +59,7 @@ export function screenCards({ id: app, camera }, screens, platforms, refresh) {
     if (reachable(screen) && !screen.picture && !screen.leftOut && !tried.has(url)) photograph(url, refresh);
   }
   const left = screens.filter((s) => underWay.has(address(app, s))).length;
-  const result = el("p", { class: "muted", role: "status" }, left > 0 ? `Lupa is taking screenshots of the website: ${left} to go.` : "");
+  const result = el("p", { class: "muted", role: "status" }, left > 0 ? `Lupa is taking screenshots of the website: ${left} to go.` : added.app === app ? added.text : "");
   const addAll = async (files) => {
     const failed = [];
     for (const file of files) {
@@ -69,19 +71,27 @@ export function screenCards({ id: app, camera }, screens, platforms, refresh) {
         failed.push(`${file.name}: ${reason.message}.`);
       }
     }
+    added = { app, text: [`Added ${files.length - failed.length} of ${files.length}.`, ...failed].join(" ") };
+    const status = document.getElementById("screens-result");
+    if (status) status.textContent = added.text;
     if (failed.length < files.length) await refresh();
-    // The refresh has replaced this section with a new one.
-    const status = document.getElementById("screens-result") ?? result;
-    status.textContent = [`Added ${files.length - failed.length} of ${files.length}.`, ...failed].join(" ");
   };
   result.id = "screens-result";
-  const input = el("input", { type: "file", accept: "image/*", multiple: true, hidden: true, onchange: () => input.files.length > 0 && addAll([...input.files]) });
+  // Handlers find their elements from the event: a refresh keeps the elements on the page and gives them new handlers.
+  const input = el("input", { type: "file", accept: "image/*", multiple: true, hidden: true, onchange: (e) => pick(e.target, addAll) });
   return el("section", { class: "screens", "aria-labelledby": "screens-title" },
     el("div", { class: "heading" },
       el("h2", { id: "screens-title" }, "Screens and what people do on them"),
-      el("button", { id: "screens-add", type: "button", title: "Each file goes to the screen it is named after, such as Trips.png", onclick: () => input.click() }, "Add several screenshots")),
+      el("button", { id: "screens-add", type: "button", title: "Each file goes to the screen it is named after, such as Trips.png", onclick: (e) => e.currentTarget.closest("section").querySelector("input").click() }, "Add several screenshots")),
     input, result,
     el("div", { class: "cards" }, ...screens.map((screen, i) => card(app, screen, i, describe(screen, platforms), refresh, addAll, reachable(screen)))));
+}
+
+/** Hands over the chosen files, and forgets them so that the same ones can be chosen again. */
+function pick(input, take) {
+  const files = [...input.files];
+  input.value = "";
+  if (files.length > 0) take(files);
 }
 
 function describe(screen, platforms) {
@@ -119,23 +129,26 @@ function card(app, screen, i, device, refresh, addAll, reachable) {
   const error = el("p", { class: "error", role: "alert", hidden: !problem }, problem ? `${problem}.` : "");
   const take = () => { photograph(url, refresh); void refresh(); };
 
-  const change = async (options) => {
+  const change = async (node, options) => {
+    const error = node.querySelector(".error");
+    problems.delete(url);
     error.hidden = true;
     node.setAttribute("aria-busy", "true");
     try {
       await send(url, await options());
       await refresh();
     } catch (reason) {
+      problems.set(url, reason.message);
       error.textContent = `${reason.message}.`;
       error.hidden = false;
     } finally {
       node.removeAttribute("aria-busy");
     }
   };
-  const upload = (file) => file && change(async () => ({ method: "PUT", body: await shrink(file) }));
+  const upload = (node, file) => file && change(node, async () => ({ method: "PUT", body: await shrink(file) }));
 
-  const input = el("input", { type: "file", accept: "image/*", hidden: true, onchange: () => upload(input.files[0]) });
-  const choose = () => input.click();
+  const input = el("input", { type: "file", accept: "image/*", hidden: true, onchange: (e) => pick(e.target, ([file]) => upload(e.target.closest("article"), file)) });
+  const choose = (e) => e.currentTarget.closest("article").querySelector("input").click();
   const placeholder = () => {
     if (taking) return el("div", { class: "add muted" }, "Taking a screenshot…");
     if (reachable) {
@@ -152,19 +165,20 @@ function card(app, screen, i, device, refresh, addAll, reachable) {
 
   const node = el("article", {
     class: "card screen",
-    ondragover: (event) => { event.preventDefault(); node.classList.add("over"); },
-    ondragleave: () => node.classList.remove("over"),
+    ondragover: (event) => { event.preventDefault(); event.currentTarget.classList.add("over"); },
+    ondragleave: (event) => event.currentTarget.classList.remove("over"),
     ondrop: (event) => {
       event.preventDefault();
-      node.classList.remove("over");
+      event.currentTarget.classList.remove("over");
       const files = [...event.dataTransfer.files];
       if (files.length > 1) addAll(files);
-      else upload(files[0]);
+      else upload(event.currentTarget, files[0]);
     },
   },
     el("div", {}, el("h3", {}, page), el("span", { class: "muted" }, device)),
     shown, input, error,
     el("div", { class: "figures" }, figure("Users", users), figure("Views", views), ...(clicks > 0 ? [figure("Clicks", clicks)] : [])));
+  node.key = url;
   if (actions.length > 0) {
     node.append(el("table", {},
       el("thead", {}, el("tr", {}, el("th", { scope: "col" }, "Done here"), el("th", { scope: "col", class: "num" }, "Users"))),
@@ -174,7 +188,7 @@ function card(app, screen, i, device, refresh, addAll, reachable) {
     node.append(el("div", { class: "actions" },
       ...(reachable ? [el("button", { id: `screen-${i}-again`, type: "button", disabled: taking, "aria-label": `Retake the screenshot of ${name}`, onclick: take }, taking ? "Taking…" : "Retake")] : []),
       el("button", { id: `screen-${i}-replace`, type: "button", "aria-label": `Replace the screenshot of ${name}`, onclick: choose }, "Replace"),
-      el("button", { id: `screen-${i}-remove`, type: "button", "aria-label": `Remove the screenshot of ${name}`, onclick: () => change(async () => ({ method: "DELETE" })) }, "Remove")));
+      el("button", { id: `screen-${i}-remove`, type: "button", "aria-label": `Remove the screenshot of ${name}`, onclick: (e) => change(e.currentTarget.closest("article"), async () => ({ method: "DELETE" })) }, "Remove")));
   }
   return node;
 }
@@ -188,13 +202,26 @@ function pictureWithHeat({ layout, clicks, heat }, name, source) {
   const image = el("img", {
     src: source,
     alt: `Screenshot of ${name}${clicks > 0 ? `, with its ${clicks.toLocaleString("en")} clicks` : ""}`,
-    onload: () => {
-      const ratio = image.naturalHeight / image.naturalWidth;
-      box.classList.toggle("long", ratio > LONG);
-      if (clicks > 0) box.append(heatmap(heat, ratio, layout));
-    },
+    onload: () => box.draw(),
   });
   box.append(image);
+  box.source = source;
+  box.clicks = { clicks, heat };
+  box.draw = () => {
+    const ratio = image.naturalHeight / image.naturalWidth;
+    box.classList.toggle("long", ratio > LONG);
+    box.querySelector(".heat")?.remove();
+    if (box.clicks.clicks > 0) box.append(heatmap(box.clicks.heat, ratio, layout));
+  };
+  /** Keeps a picture that is still the same, which would flash if it were loaded again. */
+  box.morph = (next) => {
+    if (next.source !== box.source) return box.replaceWith(next);
+    if (JSON.stringify(next.clicks) === JSON.stringify(box.clicks)) return;
+    box.clicks = next.clicks;
+    box.classList.toggle("warm", next.clicks.clicks > 0);
+    image.alt = next.querySelector("img").alt;
+    if (image.complete && image.naturalWidth > 0) box.draw();
+  };
   return box;
 }
 
