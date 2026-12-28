@@ -1,6 +1,6 @@
 {
   "name": "lupa",
-  "version": "0.4.0",
+  "version": "0.6.0",
   "private": true,
   "type": "module",
   "engines": {
@@ -13,9 +13,13 @@
   "scripts": {
     "build": "npm run build -w sdk/js",
     "typecheck": "npm run typecheck --workspaces",
-    "test": "npm test --workspaces"
+    "test": "npm test --workspaces",
+    "generate": "buf generate",
+    "lint:proto": "buf lint"
   },
   "devDependencies": {
+    "@bufbuild/buf": "^1.76.0",
+    "@bufbuild/protoc-gen-es": "^2.17.0",
     "@types/node": "^22.18.0",
     "esbuild": "^0.25.0",
     "playwright": "^1.63.0",

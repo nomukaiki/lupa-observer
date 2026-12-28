@@ -1,5 +1,6 @@
 import { Store } from "./store.ts";
 import { VERSION } from "./version.ts";
+import { encodeBatch } from "./wire.ts";
 
 export type Properties = Record<string, string | number | boolean | null | undefined>;
 
@@ -23,7 +24,7 @@ export interface Options {
 }
 
 /** A click, as parts of the page's width and height. It names no visitor and no session. */
-interface Tap {
+export interface Tap {
   id: string;
   type: "tap";
   timestamp: string;
@@ -32,7 +33,7 @@ interface Tap {
   y: number;
 }
 
-interface Event {
+export interface Event {
   id: string;
   type: "track" | "page" | "identify";
   name: string;
@@ -71,7 +72,7 @@ export class Lupa {
     if (!options.writeKey) throw new Error("Lupa needs a writeKey");
     if (!options.endpoint) throw new Error("Lupa needs an endpoint");
     this.options = options;
-    this.url = `${options.endpoint.replace(/\/+$/, "")}/v1/events`;
+    this.url = `${options.endpoint.replace(/\/+$/, "")}/lupa.v1.CollectorService/Collect`;
     this.store = new Store(options.persistence !== "memory");
     if (this.enabled) this.restoreQueue();
     this.listen();
@@ -180,22 +181,12 @@ export class Lupa {
 
   /** True when the events are dealt with: stored, or refused in a way that sending again cannot change. */
   private async post(events: (Event | Tap)[]): Promise<boolean> {
-    const body = JSON.stringify({
-      write_key: this.options.writeKey,
-      sent_at: new Date().toISOString(),
-      context: {
-        platform: "web",
-        app_version: this.options.appVersion,
-        locale: navigator.language,
-        sdk_name: "lupa-web",
-        sdk_version: VERSION,
-      },
-      events,
-    });
     try {
-      // A plain string goes as text/plain, which spares a CORS preflight per batch.
-      const response = await fetch(this.url, { method: "POST", body, credentials: "omit", keepalive: body.length < MAX_KEEPALIVE });
-      return response.ok || (response.status < 500 && response.status !== 429 && response.status !== 408);
+      const body = encodeBatch(this.options.writeKey, this.options.appVersion, VERSION, events);
+      // Without a Content-Type, which spares a CORS preflight per batch: Lupa takes that as protobuf.
+      const { ok, status } = await fetch(this.url, { method: "POST", body, credentials: "omit", keepalive: body.length < MAX_KEEPALIVE });
+      // 404 and 405 come from a Lupa that is older than this script, for as long as a deploy or a rollback takes.
+      return ok || (status < 500 && ![404, 405, 408, 429].includes(status));
     } catch {
       return false;
     }

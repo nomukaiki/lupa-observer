@@ -2,9 +2,9 @@ name: Swift SDK
 on:
   push:
     branches: [main]
-    paths: [Package.swift, sdk/swift/**, .github/workflows/swift.yml]
+    paths: [Package.swift, sdk/swift/**, proto/**, .github/workflows/swift.yml]
   pull_request:
-    paths: [Package.swift, sdk/swift/**, .github/workflows/swift.yml]
+    paths: [Package.swift, sdk/swift/**, proto/**, .github/workflows/swift.yml]
 permissions:
   contents: read
 concurrency:
