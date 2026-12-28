@@ -3,8 +3,9 @@ import { fromBinary } from "@bufbuild/protobuf";
 import type { Timestamp } from "@bufbuild/protobuf/wkt";
 import { Code, ConnectError, cors, createConnectRouter, createContextKey, createContextValues } from "@connectrpc/connect";
 import { compressionGzip, rejectInvalidNodeRequest, universalRequestFromNodeRequest, universalResponseToNodeResponse } from "@connectrpc/connect-node";
+import type { Apps } from "./apps.ts";
 import type { Store } from "./clickhouse.ts";
-import type { Config } from "./config.ts";
+import type { AppConfig, Config } from "./config.ts";
 import { type CollectRequest, CollectRequestSchema, CollectorService, EventType } from "./gen/lupa/v1/collector_pb.js";
 import { HttpError, readBody, readBytes, send } from "./http.ts";
 import { MAX_BODY_BYTES, MAX_EVENTS, toRows } from "./ingest.ts";
@@ -41,8 +42,7 @@ const ADDRESS = createContextKey<string | undefined>(undefined);
  * gRPC-Web. `collectJson` is the older JSON, which copies of apps already on
  * people's devices keep sending. Both store the same rows.
  */
-export function createCollector(config: Config, store: Store): { collect: Handler; collectJson: Handler } {
-  const appsByKey = new Map(config.apps.map((app) => [app.writeKey, app]));
+export function createCollector(config: Config, store: Store, apps: Apps): { collect: Handler; collectJson: Handler } {
   const limits = new IngestLimits();
 
   /** Before the body is read, so that a flood costs as little as possible. */
@@ -52,8 +52,19 @@ export function createCollector(config: Config, store: Store): { collect: Handle
     return address;
   }
 
+  async function appOf(key: unknown): Promise<AppConfig | undefined> {
+    if (typeof key !== "string") return undefined;
+    try {
+      return await apps.find((app) => app.writeKey === key);
+    } catch (error) {
+      // After a 401 the SDKs throw the events away, and this may be the key of a new app.
+      console.error("Looking up a write key failed:", error);
+      throw new HttpError(503, "Not stored, send again");
+    }
+  }
+
   async function add(body: Json, address: string | undefined, header: (name: string) => string): Promise<Answer> {
-    const app = typeof body?.write_key === "string" ? appsByKey.get(body.write_key) : undefined;
+    const app = await appOf(body?.write_key);
     if (!app) throw new HttpError(401, "Unknown write_key");
     const origin = header("origin");
     if (origin && app.origins.length > 0 && !app.origins.includes(origin)) {

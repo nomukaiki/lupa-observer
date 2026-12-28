@@ -70,7 +70,7 @@ To go back to an earlier version, revert its merge, or choose an older revision 
 
 ### Settings
 
-To add an app, add it to `apps` in `terraform.tfvars` and deploy.
+To add an app, press **Add an app** in the dashboard. Adding it to `apps` in `terraform.tfvars` and deploying also works, and can limit its key to its website.
 
 ## Sign in with Google
 

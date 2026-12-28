@@ -393,14 +393,16 @@ export async function changes(store: Store, workspace: string): Promise<Record<s
        UNION ALL
        SELECT app_id AS id, concat('applications ', toString(toUnixTimestamp64Milli(max(updated_at)))) AS part
        FROM applications WHERE workspace_id = {workspace:String} GROUP BY app_id
+       UNION ALL
+       SELECT app_id AS id, 'added' AS part FROM apps WHERE workspace_id = {workspace:String}
      ) GROUP BY id`,
     { workspace },
   );
   return Object.fromEntries(rows.map((r) => [r.id, r.version]));
 }
 
-/** Every configured app, also those that have not sent anything yet. */
-export async function apps(store: Store, workspace: string, configured: AppConfig[]): Promise<AppSummary[]> {
+/** Every app in the list, also those that have not sent anything yet. */
+export async function summaries(store: Store, workspace: string, all: AppConfig[]): Promise<AppSummary[]> {
   // For each app a row for all of it, and one for each of its parts.
   const found = store.query<Pick<AppSummary, "id" | "activeNow" | "users" | "events" | "lastEventAt"> & { part: string; whole: number }>(
     `WITH identities AS (
@@ -435,7 +437,7 @@ export async function apps(store: Store, workspace: string, configured: AppConfi
     found,
     store.query<{ id: string; types: string[] }>("SELECT app_id AS id, types FROM applications FINAL WHERE workspace_id = {workspace:String}", { workspace }),
   ]);
-  return configured.map(({ id, name, site, writeKey, origins }) => {
+  return all.map(({ id, name, site, writeKey, origins }) => {
     const mine = rows.filter((r) => r.id === id);
     const { activeNow = 0, users = 0, events = 0, lastEventAt = null } = mine.find((r) => r.whole) ?? {};
     const types = said.find((s) => s.id === id)?.types ?? [];
