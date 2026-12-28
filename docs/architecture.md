@@ -20,6 +20,7 @@ One service does all of it, except for [pictures of websites](#pictures-of-websi
 | The SDKs write protobuf by hand, in about 100 lines each | A library would take the web script from 3 KB to over 20, and give every Apple app a dependency. Tests read what they write with the generated code |
 | The dashboard's own `/api` and `/v1/pictures` stay HTTP with JSON and JPEG | The dashboard is served by the service it talks to, so the two cannot drift apart, and a project sends pictures with `curl` |
 | No Postgres yet: apps are a setting | A handful of our own apps does not need sign-up or an admin screen |
+| The applications of a product share one key, and are told apart when the data is read | Nothing changes in a website or an app, and a new division also counts for the past |
 | No queue in front of ClickHouse | A request is acknowledged only once ClickHouse has written it; until then the SDKs keep the events and send again |
 | The dashboard asks every few seconds whether anything is new, and holds no connection open | Cloud Run bills an open connection for as long as it lasts and cuts it at its time limit, and an event may reach another instance than the one a dashboard is connected to |
 | Search numbers are asked of Google and Bing when someone looks, and not stored | Google keeps 16 months itself. Storing them needs a schedule and a table, for nothing the dashboard shows |
@@ -81,7 +82,7 @@ A batch over the limit gets 429 and nothing of it is stored. The SDKs keep it an
 
 ## New data on an open page
 
-An open dashboard asks `GET /api/changes` every 5 seconds. For each app that is a short text, made of how many events and taps the last two days have, when the last event was received, and when its pictures last changed. When it is another one than before, the page loads its numbers again. Dashboards that ask within 2 seconds of each other share one answer.
+An open dashboard asks `GET /api/changes` every 5 seconds. For each app that is a short text, made of how many events and taps the last two days have, when the last event was received, and when its pictures and its applications last changed. When it is another one than before, the page loads its numbers again. Dashboards that ask within 2 seconds of each other share one answer.
 
 - **In place.** `morph.js` changes only what differs, so scroll position, focus, an open table, a chart reading and an open dialog stay as they are.
 - **At most a tenth of the time.** After a refresh the page waits 10 times as long as it took, so an app with constant traffic does not keep the small ClickHouse machine busy.
@@ -89,6 +90,16 @@ An open dashboard asks `GET /api/changes` every 5 seconds. For each app that is 
 - **When it stops working,** because the sign-in ran out or Lupa cannot be reached, the numbers stay and the top of the page says that they are old.
 - **Once a minute anyway,** since people stop being active without sending anything. That also brings in events from more than two days ago that have only now been sent.
 - **Not the Search view.** Its numbers are by the day, and load when it is opened.
+
+## Applications
+
+One product can be a website, a web app and an iPhone app. They are one entry in the dashboard, with a view of each and a comparison of their users. The owner says under "Applications" which types there are, which is stored in the table `applications`. No deploy is needed.
+
+- **Native apps** are told apart by their platform.
+- **On the web** a list of pages says what is the website; every other page is the web app. The list holds page names, and `/blog/*` for all that start with `/blog/`. Events carry no host name, so two addresses such as `example.com` and `app.example.com` cannot be told apart by address.
+- **Worked out when read** (`applications.ts`), so a change also counts for what is stored already.
+- **People** who use two applications count in both, and once in the whole if both are known to be the same person: the same device id on one website, or the same user id.
+- **What depends on the type:** the setup prompt covers only the types ticked, one without data shows its own prompt, and the Search view is there for websites only.
 
 ## Search
 

@@ -72,9 +72,9 @@ Apps are listed in the `LUPA_APPS` setting, as JSON:
 - `writeKey` is any unique text of 8 characters or more, for example `lw_$(openssl rand -hex 12)`. It ends up in the page or the app, so it names the app and is not a secret.
 - `origins` limits a website's key to that website. Leave it out for native apps.
 - `site` is the app's website, for the screenshots of its pages and the Search view: whether crawlers may read it, what its pages say about themselves, and its searches in Google and Bing. It is the first of `origins` unless you set it. [infra/README.md](infra/README.md#search-engines) says how to connect Google and Bing.
-- One product on several platforms can share one entry: the dashboard has a platform filter.
+- One product with several applications, such as a website, a web app and an iPhone app, shares one entry and one key. "Applications" in the dashboard says which ones there are; [docs/architecture.md](docs/architecture.md#applications) says how they are told apart.
 
-Then open the app in the dashboard and copy its setup prompt. Pasted into a coding agent, such as Claude Code, in the app's project, it adds Lupa to the websites and Apple apps there, with the write key filled in. An app that already sends events has it under "Setup prompt". When the SDKs or their settings change, [`service/public/prompt.js`](service/public/prompt.js) has to change too.
+Then open the app in the dashboard, tick what it consists of under "Applications", and copy its setup prompt. Pasted into a coding agent, such as Claude Code, in the app's project, it adds Lupa to the websites and Apple apps there, with the write key filled in. An app that already sends events has it under "Setup prompt". When the SDKs or their settings change, [`service/public/prompt.js`](service/public/prompt.js) has to change too.
 
 Once an app has sent views, its dashboard lists its screens. Lupa takes the screenshots of a website's public pages itself, from `site`. For everything else, drop a screenshot on each screen, or add several at once: a file goes to the screen it is named after. Remove one, and Lupa takes no new one until you ask. A project can also [send its own](docs/architecture.md#pictures-from-a-project), taken with made-up data: the setup prompt covers it.
 

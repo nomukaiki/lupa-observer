@@ -1,3 +1,4 @@
+import { applicationName, inOrder, openApplications } from "/applications.js";
 import { compact, el, lineChart } from "/chart.js";
 import { morphChildren } from "/morph.js";
 import { SEARCH_RANGES, searchView } from "/search.js";
@@ -106,8 +107,22 @@ function tick() {
 function view() {
   const q = new URLSearchParams(location.search);
   const range = q.get("range");
-  return { app: q.get("app") ?? "", range: Object.hasOwn(RANGES, range ?? "") ? range : "7d", platform: q.get("platform") ?? "", tab: q.get("tab") === "search" ? "search" : "" };
+  return { app: q.get("app") ?? "", range: Object.hasOwn(RANGES, range ?? "") ? range : "7d", part: q.get("part") ?? "", tab: q.get("tab") === "search" ? "search" : "" };
 }
+
+/** The application to show of an app: "" for all of them together, which is also what one with a single application has. */
+function partOf(known) {
+  const { part } = view();
+  return known && known.parts.length > 1 && known.parts.some((p) => p.id === part) ? part : "";
+}
+
+/** Search engines only have public pages, so a web app or an iPhone app has no Search view. */
+function searchable(known) {
+  const isPublic = known.types.length === 0 || known.types.includes("website");
+  return Boolean(known.site && isPublic && ["", "web", "website"].includes(partOf(known)));
+}
+
+const fullName = (known) => [known.name, ...(partOf(known) ? [applicationName(partOf(known))] : [])].join(" · ");
 
 function go(change) {
   history.pushState(null, "", address(change));
@@ -136,7 +151,7 @@ let latest = 0;
 /** `quiet`: a refresh nobody asked for. It does not dim the page, and throws instead of putting an error in place of the numbers. */
 async function render({ quiet = false } = {}) {
   const turn = ++latest;
-  const { app, range, platform, tab } = view();
+  const { app, range, tab } = view();
   if (!quiet) main.classList.add("loading");
   drawNav(); // Shows the choice at once; the numbers follow.
   try {
@@ -144,20 +159,22 @@ async function render({ quiet = false } = {}) {
     const apps = await load("/api/apps");
     if (turn === latest) drawNav(apps);
     const known = apps.find((a) => a.id === app);
+    const part = partOf(known);
     let content;
     let last;
     if (!known) {
       content = home(apps);
-    } else if (tab && known.site) {
-      content = [filters(known, []), ...(await searchView({ app, range: searchRange(range), get, when, ago, refresh: render }))];
+    } else if (tab && searchable(known)) {
+      content = [filters(known), ...(await searchView({ app, range: searchRange(range), get, when, ago, refresh: render }))];
     } else {
       const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
       const [data, live, screens] = await Promise.all([
-        load("/api/overview", { app, range, platform, tz }),
-        load("/api/live", { app, platform }),
-        load("/api/screens", { app, range, platform, tz }),
+        load("/api/overview", { app, range, part, tz }),
+        load("/api/live", { app, part }),
+        load("/api/screens", { app, range, part, tz }),
       ]);
-      content = known.lastEventAt ? product(known, data, live, screens) : [filters(known, []), waiting(known)];
+      const { lastEventAt } = part ? known.parts.find((p) => p.id === part) : known;
+      content = lastEventAt ? product(known, data, live, screens) : [filters(known), waiting(known, part)];
       last = live.lastEventAt;
     }
     // A slower answer to an older question must not replace a newer one.
@@ -166,7 +183,7 @@ async function render({ quiet = false } = {}) {
     showFreshness();
     drawnAt = Date.now();
     broken = false;
-    document.title = known ? `${known.name} · Lupa` : "Lupa";
+    document.title = known ? `${fullName(known)} · Lupa` : "Lupa";
     replace(content);
   } catch (error) {
     if (turn !== latest) return;
@@ -208,13 +225,14 @@ let shown;
 function drawNav(apps = listed) {
   listed = apps;
   if (apps.length === 0) return;
-  const { app } = view();
-  const known = apps.some((a) => a.id === app);
+  const known = apps.find((a) => a.id === view().app);
+  const part = partOf(known);
   morphChildren(nav, [el("ul", {},
-    el("li", {}, navLink("", "All apps", 0, !known)),
-    ...apps.map((a) => el("li", {}, navLink(a.id, a.name, a.activeNow, a.id === app))))]);
-  if (shown === app) return;
-  shown = app;
+    el("li", {}, navLink("", "", "All apps", 0, !known)),
+    ...apps.map((a) => el("li", { class: a === known && "open" }, navLink(a.id, "", a.name, a.activeNow, a === known && !part), ...(a === known ? partLinks(a, part) : []))))]);
+  const now = `${known?.id} ${part}`;
+  if (shown === now) return;
+  shown = now;
   // Only the list scrolls: scrollIntoView would move the page as well.
   const box = nav.getBoundingClientRect();
   const link = nav.querySelector("[aria-current]").getBoundingClientRect();
@@ -222,19 +240,28 @@ function drawNav(apps = listed) {
   if (link.top < box.top || link.bottom > box.bottom) nav.scrollTop += link.top - box.top - (box.height - link.height) / 2;
 }
 
-function navLink(id, name, activeNow, current) {
-  const change = { app: id, platform: "", ...(id ? {} : { tab: "" }) };
+/** The applications of the app that is open. A single one would only repeat it. */
+function partLinks(app, part) {
+  if (app.parts.length < 2) return [];
+  return [el("ul", { "aria-label": `Applications of ${app.name}` },
+    ...inOrder(app.parts).map((p) => el("li", {}, navLink(app.id, p.id, applicationName(p.id), p.activeNow, p.id === part))))];
+}
+
+function follow(event, change) {
+  if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return; // A new tab or window.
+  event.preventDefault();
+  go(change);
+  window.scrollTo(0, 0);
+}
+
+function navLink(id, part, name, activeNow, current) {
+  const change = { app: id, part, ...(id ? {} : { tab: "" }) };
   return el("a", {
-    id: `nav-${id}`,
+    id: `nav-${id}${part && `/${part}`}`,
     href: address(change),
     title: name,
     "aria-current": current && "page",
-    onclick: (e) => {
-      if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return; // A new tab or window.
-      e.preventDefault();
-      go(change);
-      window.scrollTo(0, 0);
-    },
+    onclick: (e) => follow(e, change),
   }, el("span", { class: "name" }, name),
   ...(activeNow > 0 ? [el("span", { class: "active", title: "Active in last 5 minutes" }, compact(activeNow), el("span", { class: "unseen" }, " active now"))] : []));
 }
@@ -278,23 +305,21 @@ function home(apps) {
 const searchRange = (range) => (Object.hasOwn(SEARCH_RANGES, range) ? range : "30d");
 
 /** The app's name and what to show of it. */
-function filters(known, platforms) {
-  const { platform, tab } = view();
-  const searching = Boolean(tab && known.site);
+function filters(known) {
+  const searching = Boolean(view().tab && searchable(known));
   const range = searching ? searchRange(view().range) : view().range;
   const segments = (label, entries, selected, prefix, change) => el("div", { class: "segments", role: "group", "aria-label": label },
     ...entries.map(([id, text]) => el("button", { id: `${prefix}-${id || "usage"}`, type: "button", "aria-pressed": String(id === selected), onclick: () => go(change(id)) }, text)));
-  const options = (entries, selected) => entries.map(([value, label]) => el("option", { value, selected: value === selected }, label));
   const row = el("div", { class: "filters" },
-    el("h1", {}, known.name),
-    ...(known.site ? [segments("View", [["", "Usage"], ["search", "Search"]], searching ? "search" : "", "tab", (id) => ({ tab: id }))] : []),
+    el("h1", {}, fullName(known)),
+    ...(searchable(known) ? [segments("View", [["", "Usage"], ["search", "Search"]], searching ? "search" : "", "tab", (id) => ({ tab: id }))] : []),
     segments("Period", Object.entries(searching ? SEARCH_RANGES : RANGES), range, "range", (id) => ({ range: id })));
-  if (platforms.length > 1) {
-    row.append(el("select", { id: "platform", "aria-label": "Platform", onchange: (e) => go({ platform: e.target.value }) },
-      ...options([["", "All platforms"], ...platforms.map((p) => [p, PLATFORMS[p] ?? p])], platform)));
+  if (!searching) {
+    row.append(el("button", { id: "applications", type: "button", title: `Say which applications ${known.name} consists of`, onclick: () => openApplications(known, get, refresh) }, "Applications"));
   }
   // An app without data has the prompt on its page.
-  if (known.lastEventAt) row.append(el("button", { id: "setup", type: "button", onclick: () => openSetup(known) }, "Setup prompt"));
+  const part = partOf(known);
+  if (part ? known.parts.some((p) => p.id === part && p.lastEventAt) : known.lastEventAt) row.append(el("button", { id: "setup", type: "button", onclick: () => openSetup(known, part) }, "Setup prompt"));
   return row;
 }
 
@@ -303,19 +328,34 @@ function product(known, data, live, screens) {
   const { current, previous, series, breakdowns } = data;
   const points = (key) => series.map((p) => ({ label: when(p.t), value: p[key] }));
   return [
-    filters(known, data.platforms),
+    filters(known),
     el("div", { class: "tiles" },
       liveTile(live),
       tile("Active users", current.users, previous.users, range),
       tile("Sessions", current.sessions, previous.sessions, range),
       tile("Page and screen views", current.views, previous.views, range),
       tile("Events", current.events, previous.events, range)),
+    ...(!partOf(known) && known.parts.length > 1 ? [comparison(known, data.parts)] : []),
     el("div", { class: "charts" },
       lineChart("Active users", "Users", points("users")),
       lineChart("Page and screen views", "Views", points("views"))),
     ...(screens.length > 0 ? [screenCards(known, screens, PLATFORMS, refresh)] : []),
     el("div", { class: "lists" }, ...LISTS.filter(([id]) => breakdowns[id].length > 0).map(([id, title]) => list(id, title, breakdowns[id]))),
   ];
+}
+
+/** How many people each application has, side by side. */
+function comparison(app, parts) {
+  const none = { users: 0, sessions: 0, views: 0, events: 0 };
+  const rows = inOrder(app.parts).map(({ id }) => ({ ...none, ...parts.find((p) => p.id === id), id })).sort((a, b) => b.users - a.users);
+  const top = Math.max(1, ...rows.map((r) => r.users));
+  return el("section", { class: "card bars comparison" }, el("h2", {}, "Users by application"),
+    el("div", { class: "scroll" }, el("table", {},
+      el("thead", {}, el("tr", {}, el("th", { scope: "col" }, "Application"), ...["Users", "Sessions", "Views", "Events"].map((h) => el("th", { scope: "col", class: "num" }, h)))),
+      el("tbody", {}, ...rows.map((r) => el("tr", {},
+        el("td", {}, el("a", { href: address({ part: r.id }), onclick: (e) => follow(e, { part: r.id }) }, applicationName(r.id)), el("progress", { max: top, value: r.users, "aria-hidden": "true" })),
+        ...[r.users, r.sessions, r.views, r.events].map((n) => el("td", { class: "num" }, compact(n)))))))),
+    el("p", { class: "muted" }, "Someone who uses two of these counts in both."));
 }
 
 function tile(label, value, before, range) {

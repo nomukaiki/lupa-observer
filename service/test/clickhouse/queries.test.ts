@@ -12,7 +12,7 @@ const config = testConfig({
   clickhouse: { url: process.env.CLICKHOUSE_URL ?? "http://localhost:8123", user: "lupa", password: "lupa", database: "lupa_test" },
 });
 const db = new ClickHouse(config.clickhouse);
-const filter: Filter = { workspace: config.workspace, app: "ios", range: "7d", timezone: "Europe/London", platform: "" };
+const filter: Filter = { workspace: config.workspace, app: "ios", range: "7d", timezone: "Europe/London", part: "" };
 const daysAgo = (n: number) => new Date(Date.now() - n * 24 * 3600_000).toISOString();
 
 before(async () => {
@@ -44,11 +44,10 @@ test("counts what was sent, once, for the person who did it", async (t) => {
   assert.deepEqual(all.previous, { users: 1, sessions: 1, views: 0, events: 1 });
   assert.deepEqual(all.breakdowns.event, [{ name: "trip_added", users: 2, events: 4 }]);
   assert.deepEqual(all.breakdowns.page, [{ name: "Trips", users: 1, events: 1 }]);
-  assert.deepEqual(all.platforms, ["ios", "watchos"]);
   assert.equal(all.series.length, 7);
   assert.equal(all.series.at(-1)!.users, 2);
 
-  const watch = await overview(db, { ...filter, platform: "watchos" });
+  const watch = await overview(db, { ...filter, part: "watchos" });
   assert.equal(watch.current.events, 1);
 
   const hours = await overview(db, { ...filter, range: "24h" });
@@ -63,6 +62,7 @@ test("counts what was sent, once, for the person who did it", async (t) => {
 
   const summary = await apps(db, config.workspace, config.apps);
   assert.deepEqual(summary.map((a) => [a.id, a.activeNow, a.users, a.events]), [["site", 1, 1, 1], ["ios", 2, 2, 5]]);
+  assert.deepEqual(summary[1]!.parts.map((p) => [p.id, p.activeNow]), [["ios", 2], ["watchos", 1]]);
 });
 
 test("an app that never sent anything has zeros, not an error", async () => {
@@ -93,8 +93,48 @@ test("the sign of a change is another one for the app that got something, and on
   assert.notEqual((await now()).ios, third.ios);
 });
 
+test("a list of pages divides the web into a website and a web app, also what is already stored", async (t) => {
+  const own = { ...config, workspace: `test-${crypto.randomUUID()}` };
+  const mine = { ...filter, workspace: own.workspace, app: "ios" };
+  const base = await serve(t, db, own);
+  const view = (page: string, who: string) => event({ type: "page", name: "page_view", page, anonymous_id: who, session_id: who });
+  // One visitor reads the website and goes on to the app.
+  await post(base, batch([view("/", "ana"), view("/blog/hello", "ana"), view("/home", "ana"), event({ name: "saved", page: "/home", anonymous_id: "ana", session_id: "ana" }), view("/", "ben")], { context: { platform: "web" } }));
+  await post(base, batch([event({ type: "screen", name: "screen_view", page: "/", anonymous_id: "phone", session_id: "phone" })]));
+  const parts = async () => (await apps(db, own.workspace, config.apps))[1]!.parts.map((p) => [p.id, p.activeNow, p.lastEventAt !== null]);
+  const count = async (part: string) => {
+    const { current: { users, views, events } } = await overview(db, { ...mine, part });
+    return [users, views, events];
+  };
+  assert.deepEqual(await parts(), [["ios", 1, true], ["web", 2, true]]);
+
+  const headers = { Cookie: await signIn(base) };
+  const put = async (types: string[], website: string[] = []) => (await fetch(`${base}/api/applications?app=ios`, { method: "PUT", headers, body: JSON.stringify({ types, website }) })).status;
+  const before = await changes(db, own.workspace);
+  assert.equal(await put(["macos", "web-app", "ios", "website"], ["/", " /blog/* ", "/", "/it's\\odd"]), 200);
+  assert.notEqual((await changes(db, own.workspace)).ios, before.ios, "other open dashboards follow");
+  const saved = (await (await fetch(`${base}/api/applications?app=ios`, { headers })).json()) as object;
+  assert.deepEqual(saved, { types: ["website", "web-app", "ios", "macos"], website: ["/", "/blog/*", "/it's\\odd"], seen: [{ page: "/", views: 2 }, { page: "/blog/hello", views: 1 }, { page: "/home", views: 1 }] });
+
+  assert.deepEqual(await parts(), [["ios", 1, true], ["web-app", 1, true], ["website", 2, true], ["macos", 0, false]]);
+  assert.deepEqual(await count("website"), [2, 3, 3]);
+  assert.deepEqual(await count("web-app"), [1, 1, 2]);
+  assert.deepEqual(await count("ios"), [1, 1, 1], "a screen of the iPhone app is not the website's page of that name");
+  assert.deepEqual((await overview(db, mine)).parts.map((p) => [p.id, p.users, p.views]), [["website", 2, 3], ["web-app", 1, 1], ["ios", 1, 1]]);
+  assert.deepEqual(await count(""), [3, 5, 6], "someone in two of them is one person in the whole");
+  assert.deepEqual((await screens(db, { ...mine, part: "web-app" })).map((s) => s.page), ["/home"]);
+  assert.equal((await live(db, { ...mine, part: "web-app" })).activeUsers, 1);
+
+  await new Promise((resolve) => setTimeout(resolve, 5));
+  assert.equal(await put(["web-app"], ["/"]), 200);
+  assert.deepEqual(await parts(), [["ios", 1, true], ["web-app", 2, true]], "a web app alone has every page");
+  await new Promise((resolve) => setTimeout(resolve, 5));
+  assert.equal(await put([]), 200);
+  assert.deepEqual((await parts()).map(([id]) => id), ["ios", "web"]);
+});
+
 test("names from outside cannot change a query", async () => {
-  const hostile = { ...filter, platform: "' OR 1=1 --" };
+  const hostile = { ...filter, part: "' OR 1=1 --" };
   assert.equal((await overview(db, hostile)).current.events, 0);
 });
 

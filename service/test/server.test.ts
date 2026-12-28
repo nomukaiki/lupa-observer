@@ -149,6 +149,20 @@ test("pictures need a sign-in, a known app and a JPEG", async (t) => {
   assert.equal(await put(`${base}/api/overview?app=ios`, jpeg), 405);
 });
 
+test("an app's applications need a sign-in, a known app and known types", async (t) => {
+  const base = await serve(t, memoryStore());
+  const put = async (body: string, headers: Record<string, string>, app = "site") => (await fetch(`${base}/api/applications?app=${app}`, { method: "PUT", body, headers })).status;
+  const good = '{"types":["website","ios"],"website":["/"]}';
+  assert.equal(await put(good, {}), 401);
+  const headers = { Cookie: await signIn(base) };
+  assert.equal(await put(good, headers), 200);
+  assert.equal(await put(good, headers, "other"), 404);
+  const many = JSON.stringify({ types: [], website: Array.from({ length: 201 }, (_, i) => `/${i}`) });
+  for (const wrong of ["{", "null", "[]", '{"types":["website"]}', '{"types":["fridge"],"website":[]}', '{"types":[],"website":[1]}', many]) {
+    assert.equal(await put(wrong, headers), 400, wrong.slice(0, 40));
+  }
+});
+
 test("takes a picture of a page on the app's own website", async (t) => {
   const jpeg = Buffer.from([0xff, 0xd8, 0xff, 0xe0]);
   const asked: unknown[] = [];
