@@ -36,6 +36,7 @@ test("refuses what it cannot take", async (t) => {
   assert.equal(await status(batch([event()], { write_key: "nope" })), 401);
   assert.equal(await status(batch([])), 400);
   assert.equal(await status(batch(Array.from({ length: 101 }, () => event()))), 400);
+  assert.equal((await post(base, "x".repeat(600 * 1024))).headers.get("connection"), "close");
   assert.equal(await status("x".repeat(600 * 1024)), 413);
   assert.equal(store.rows.length, 0);
 });

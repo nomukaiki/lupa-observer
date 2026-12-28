@@ -3,14 +3,14 @@ import type { IncomingMessage, RequestListener, ServerResponse } from "node:http
 import { PasswordCheck, pictureKey, same, Sessions } from "./auth.ts";
 import { NoPicture, pageAddress, takePicture } from "./camera.ts";
 import type { Store } from "./clickhouse.ts";
+import { COLLECT_PATH, createCollector } from "./collector.ts";
 import type { AppConfig, Config } from "./config.ts";
 import { SEARCH_RANGES, type SearchRange } from "./engines.ts";
 import { begin, CALLBACK_PATH, finish, forget } from "./google.ts";
-import { MAX_BODY_BYTES, MAX_EVENTS, toRows } from "./ingest.ts";
+import { HttpError, readBody, readBytes, send } from "./http.ts";
 import { isJpeg, LAYOUTS, layoutsOf, MAX_PICTURE_BYTES, type PictureKey, readPicture, savePicture } from "./pictures.ts";
 import { apps, changes, live, overview, pictureStates, RANGES, screens, type Range } from "./queries.ts";
 import { Search, type Site } from "./search.ts";
-import { isBot } from "./useragent.ts";
 import { COMMIT, VERSION } from "./version.ts";
 
 const CHANGES_MS = 2_000;
@@ -24,14 +24,6 @@ const PAGE_HEADERS = {
   "Cache-Control": "private, no-cache",
 };
 
-class HttpError extends Error {
-  readonly status: number;
-  constructor(status: number, message: string) {
-    super(message);
-    this.status = status;
-  }
-}
-
 /** All of Lupa's HTTP: the public collector, and the dashboard behind its sign-in. */
 export function createHandler(config: Config, store: Store): RequestListener {
   const google = "google" in config.signIn ? config.signIn.google : undefined;
@@ -40,7 +32,7 @@ export function createHandler(config: Config, store: Store): RequestListener {
     ? new Sessions(config.sessionKey, `google ${config.signIn.google.clientId}`, (who) => google!.allowedEmails.includes(who))
     : new Sessions(config.sessionKey, `password ${config.signIn.password}`);
   const search = new Search(config.search);
-  const appsByKey = new Map(config.apps.map((app) => [app.writeKey, app]));
+  const collector = createCollector(config, store);
   const page = (file: string, type: string) => ({ body: readFileSync(new URL(file, PUBLIC)), type });
   const assets: Record<string, { body: Buffer; type: string }> = {
     "/login": page(google ? "login-google.html" : "login.html", "text/html; charset=utf-8"),
@@ -73,60 +65,6 @@ export function createHandler(config: Config, store: Store): RequestListener {
     webSdk = readFileSync(config.webSdkPath);
   } catch {
     console.warn(`No browser SDK at ${config.webSdkPath}; /lupa.js will answer 404`);
-  }
-
-  async function collect(req: IncomingMessage, res: ServerResponse): Promise<void> {
-    // Any site may call the collector; which origins count is checked per app below.
-    res.setHeader("Access-Control-Allow-Origin", "*");
-    if (req.method === "OPTIONS") {
-      res.writeHead(204, {
-        "Access-Control-Allow-Methods": "POST",
-        "Access-Control-Allow-Headers": "Content-Type",
-        "Access-Control-Max-Age": "86400",
-      });
-      res.end();
-      return;
-    }
-    if (req.method !== "POST") throw new HttpError(405, "Use POST");
-
-    let body: Record<string, unknown>;
-    try {
-      body = JSON.parse(await readBody(req, MAX_BODY_BYTES));
-    } catch (error) {
-      if (error instanceof HttpError) throw error;
-      throw new HttpError(400, "The body is not JSON");
-    }
-    const app = typeof body?.write_key === "string" ? appsByKey.get(body.write_key) : undefined;
-    if (!app) throw new HttpError(401, "Unknown write_key");
-    const origin = req.headers.origin;
-    if (origin && app.origins.length > 0 && !app.origins.includes(origin)) {
-      throw new HttpError(403, "This origin may not use this write_key");
-    }
-    if (!Array.isArray(body.events) || body.events.length === 0 || body.events.length > MAX_EVENTS) {
-      throw new HttpError(400, `events must be a list of 1 to ${MAX_EVENTS}`);
-    }
-
-    const userAgent = req.headers["user-agent"] ?? "";
-    // Only for the web: an app's user agent starts with its own name, which may say anything.
-    const { platform } = (body.context ?? {}) as { platform?: unknown };
-    if (platform === "web" && isBot(userAgent)) {
-      send(res, 202, { accepted: 0, rejected: body.events.length });
-      return;
-    }
-    const { rows, taps, rejected } = toRows(body, {
-      workspace: config.workspace,
-      app,
-      receivedAt: new Date(),
-      userAgent,
-      country: country(req.headers[config.countryHeader]),
-    });
-    try {
-      await Promise.all([store.insert("events", rows), store.insert("taps", taps)]);
-    } catch (error) {
-      console.error("Storing events failed:", error);
-      throw new HttpError(503, "Not stored, send again");
-    }
-    send(res, 202, { accepted: rows.length + taps.length, rejected });
   }
 
   async function login(req: IncomingMessage, res: ServerResponse): Promise<void> {
@@ -279,7 +217,8 @@ export function createHandler(config: Config, store: Store): RequestListener {
   async function route(req: IncomingMessage, res: ServerResponse): Promise<void> {
     const url = new URL(req.url ?? "/", "http://lupa");
     const path = url.pathname;
-    if (path === "/v1/events") return collect(req, res);
+    if (path === COLLECT_PATH) return collector.collect(req, res);
+    if (path === "/v1/events") return collector.collectJson(req, res);
     if (path === "/v1/pictures") return projectPictures(req, res, url);
     if (path === "/login" && req.method === "POST") return login(req, res);
     if (path.startsWith("/api/search")) {
@@ -333,39 +272,17 @@ export function createHandler(config: Config, store: Store): RequestListener {
         res.destroy();
         return;
       }
+      // The rest of a body that is too large is never read, which ends the connection: say so,
+      // or a client may send its next request down it.
+      if (known && error.status === 413) res.setHeader("Connection", "close");
       send(res, known ? error.status : 500, { error: known ? error.message : "Something went wrong" });
     });
   };
 }
 
-function send(res: ServerResponse, status: number, body: unknown): void {
-  res.writeHead(status, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" });
-  res.end(JSON.stringify(body));
-}
-
 /** Whether the browser came over HTTPS, which ends at the proxy in front. */
 function isSecure(req: IncomingMessage): boolean {
   return req.headers["x-forwarded-proto"] === "https";
-}
-
-async function readBody(req: IncomingMessage, limit: number): Promise<string> {
-  return (await readBytes(req, limit)).toString("utf8");
-}
-
-async function readBytes(req: IncomingMessage, limit: number): Promise<Buffer> {
-  const chunks: Buffer[] = [];
-  let size = 0;
-  for await (const chunk of req as AsyncIterable<Buffer>) {
-    size += chunk.length;
-    if (size > limit) throw new HttpError(413, "The body is too large");
-    chunks.push(chunk);
-  }
-  return Buffer.concat(chunks);
-}
-
-/** Two letters or nothing: Cloudflare says XX for unknown and T1 for Tor. */
-function country(header: string | string[] | undefined): string {
-  return typeof header === "string" && /^[A-Z]{2}$/.test(header) && header !== "XX" ? header : "";
 }
 
 function isTimezone(name: string): boolean {

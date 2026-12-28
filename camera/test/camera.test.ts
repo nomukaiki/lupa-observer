@@ -11,7 +11,7 @@ let base = "";
 // Sticky, smoothly scrolling and as tall as the path says; it counts its visit as a page with lupa.js does.
 const html = (height: number) => `<!doctype html><meta name="viewport" content="width=device-width">
   <style>html { scroll-behavior: smooth } body { margin: 0; height: ${height}px } header { position: sticky; top: 0; height: 60px; background: red }</style>
-  <header></header><script>fetch("/v1/events", { method: "POST" }).catch(() => {})</script>`;
+  <header></header><script>for (const path of ["/v1/events", "/lupa.v1.CollectorService/Collect"]) fetch(path, { method: "POST" }).catch(() => {})</script>`;
 
 const server = createServer((req, res) => {
   sent.push(`${req.method} ${req.url}`);
@@ -51,7 +51,7 @@ test("pictures the whole page for each kind of device, within the size the dashb
 
 test("its own visits are not counted", () => {
   assert.ok(sent.includes("GET /2000"));
-  assert.ok(!sent.includes("POST /v1/events"));
+  assert.deepEqual(sent.filter((request) => request.startsWith("POST")), []);
 });
 
 test("does not pass another page off as the one asked for", async () => {
