@@ -1,0 +1,8 @@
+# npm run generate. JavaScript with types beside it, because Node runs the
+# service's TypeScript as it is and cannot run the enums of generated TypeScript.
+version: v2
+clean: true
+plugins:
+  - local: protoc-gen-es
+    out: service/src/gen
+    opt: [target=js+dts]

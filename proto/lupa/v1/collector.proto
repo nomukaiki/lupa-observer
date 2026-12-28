@@ -1,0 +1,88 @@
+// What the SDKs send to Lupa. Copies of old apps stay in use for years, so this
+// only ever grows: never reuse or renumber a field, and reserve what is removed.
+// CI refuses a change that breaks what is already out there.
+syntax = "proto3";
+
+package lupa.v1;
+
+import "google/protobuf/struct.proto";
+import "google/protobuf/timestamp.proto";
+
+// Open to anyone who has an app's write key.
+service CollectorService {
+  // Stores a batch, or answers with an error and stores nothing.
+  rpc Collect(CollectRequest) returns (CollectResponse);
+}
+
+message CollectRequest {
+  // Says which app this is from. Not a secret.
+  string write_key = 1;
+  // The device's clock as the batch leaves, to correct one that is wrong.
+  google.protobuf.Timestamp sent_at = 2;
+  Context context = 3;
+  // Together with taps, 1 to 100.
+  repeated Event events = 4;
+  repeated Tap taps = 5;
+}
+
+message CollectResponse {
+  // How many events and taps were stored.
+  uint32 accepted = 1;
+  // How many were malformed or too old. Sending them again does not help.
+  uint32 rejected = 2;
+}
+
+// The app and the device it runs on.
+message Context {
+  // web, ios, macos, watchos, tvos or visionos.
+  string platform = 1;
+  string app_version = 2;
+  // On the web this and the device come from the user agent instead.
+  string os = 3;
+  string os_version = 4;
+  string device = 5;
+  string locale = 6;
+  string sdk_name = 7;
+  string sdk_version = 8;
+}
+
+enum EventType {
+  EVENT_TYPE_UNSPECIFIED = 0;
+  EVENT_TYPE_TRACK = 1;
+  EVENT_TYPE_PAGE = 2;
+  EVENT_TYPE_SCREEN = 3;
+  EVENT_TYPE_IDENTIFY = 4;
+}
+
+message Event {
+  // Chosen by the SDK: a batch sent twice is stored once.
+  string id = 1;
+  EventType type = 2;
+  string name = 3;
+  google.protobuf.Timestamp timestamp = 4;
+  string anonymous_id = 5;
+  string user_id = 6;
+  string session_id = 7;
+  // The page or screen it happened on.
+  string page = 8;
+  // The host of the site that linked here.
+  string referrer = 9;
+  Utm utm = 10;
+  google.protobuf.Struct properties = 11;
+}
+
+message Utm {
+  string source = 1;
+  string medium = 2;
+  string campaign = 3;
+}
+
+// Where someone clicked or tapped. It names no person and no session.
+message Tap {
+  string id = 1;
+  google.protobuf.Timestamp timestamp = 2;
+  string page = 3;
+  // Parts of the page's width and height, from 0 to 1.
+  double x = 4;
+  double y = 5;
+}

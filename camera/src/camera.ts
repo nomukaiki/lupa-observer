@@ -14,6 +14,9 @@ const MAX_HEIGHT = 10_000;
 const MAX_BYTES = 1_900_000;
 const LOAD_MS = 25_000;
 
+/** Where the SDKs send events: the gRPC method, and the address before it. */
+const COLLECTOR = /\/(lupa\.v1\.CollectorService\/|v1\/events$)/;
+
 /** The page cannot be pictured, and trying again would not help. */
 export class Refused extends Error {}
 
@@ -33,7 +36,7 @@ export class Camera {
     const context = await (await this.running()).newContext({ ...device, reducedMotion: "reduce", serviceWorkers: "block" });
     try {
       // These visits are ours: keep them out of the numbers.
-      await context.route("**/v1/events", (route) => route.abort());
+      await context.route(COLLECTOR, (route) => route.abort());
       const page = await context.newPage();
       const response = await page.goto(url, { waitUntil: "load", timeout: LOAD_MS });
       if (!response?.ok()) throw new Refused(`The site answered ${response?.status() ?? "nothing"}`);

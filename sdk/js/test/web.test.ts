@@ -4,10 +4,22 @@ import { readFileSync } from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { after, before, describe, test, type TestContext } from "node:test";
+import { fromBinary, toJson } from "@bufbuild/protobuf";
 import { type Browser, chromium, type Page } from "playwright";
+import { CollectRequestSchema } from "../../../service/src/gen/lupa/v1/collector_pb.js";
 
 const SCRIPT = readFileSync(new URL("../dist/lupa.js", import.meta.url));
+const COLLECT = "/lupa.v1.CollectorService/Collect";
 type Sent = Record<string, any>;
+
+/** Reads a request with the code generated from the contract, events and taps in one list. */
+function read(body: Buffer): Sent {
+  const { events = [], taps = [], ...batch } = toJson(CollectRequestSchema, fromBinary(CollectRequestSchema, body), { useProtoFieldName: true }) as Sent;
+  return { ...batch, events: [
+    ...events.map((e: Sent) => ({ ...e, type: e.type.replace("EVENT_TYPE_", "").toLowerCase() })),
+    ...taps.map((e: Sent) => ({ ...e, type: "tap" })),
+  ] };
+}
 
 let browser: Browser;
 before(async () => {
@@ -16,13 +28,14 @@ before(async () => {
 after(() => browser.close());
 
 async function site(t: TestContext, attributes = "") {
-  const state = { status: 202, batches: [] as Sent[] };
+  const state = { status: 200, batches: [] as Sent[], requests: [] as string[] };
   const server = createServer(async (req, res) => {
-    if (req.url === "/v1/events") {
-      let body = "";
-      for await (const chunk of req) body += chunk;
-      state.batches.push(JSON.parse(body));
-      res.writeHead(state.status).end("{}");
+    if (req.url === COLLECT) {
+      state.requests.push(`${req.method} ${req.headers["content-type"] ?? "no type"}`);
+      const chunks: Buffer[] = [];
+      for await (const chunk of req) chunks.push(chunk as Buffer);
+      state.batches.push(read(Buffer.concat(chunks)));
+      res.writeHead(state.status, { "Access-Control-Allow-Origin": "*" }).end();
     } else if (req.url === "/lupa.js") {
       res.writeHead(200, { "Content-Type": "text/javascript" }).end(SCRIPT);
     } else {
@@ -95,11 +108,57 @@ describe("browser SDK", { concurrency: 4 }, () => {
     state.status = 503;
     await page.goto(base);
     await seen(1);
-    state.status = 202;
+    state.status = 200;
     const deadline = Date.now() + 15_000;
     while (events().length < 2 && Date.now() < deadline) await new Promise((r) => setTimeout(r, 50));
     assert.equal(events().length, 2);
     assert.equal(events()[0]!.id, events()[1]!.id);
+  });
+
+  test("events wait for a server that is older than the script", async (t) => {
+    const { page, base, seen, state, events } = await site(t);
+    state.status = 405;
+    await page.goto(base);
+    await seen(1);
+    state.status = 200;
+    const deadline = Date.now() + 15_000;
+    while (events().length < 2 && Date.now() < deadline) await new Promise((r) => setTimeout(r, 50));
+    assert.equal(events()[0]!.id, events()[1]!.id);
+  });
+
+  test("sending to another address costs no CORS preflight", async (t) => {
+    const lupaSite = await site(t);
+    const { page, base } = await site(t, `data-endpoint="${lupaSite.base.replace("127.0.0.1", "localhost")}"`);
+    await page.goto(base);
+    await lupaSite.seen(1);
+    assert.deepEqual(lupaSite.state.requests, ["POST no type"]);
+  });
+
+  test("properties of every kind arrive as they were", async (t) => {
+    const { page, base, seen, state } = await site(t);
+    await page.goto(base);
+    await page.evaluate(() => (window as unknown as { lupa: { track: (name: string, properties: unknown) => void } }).lupa.track("all", {
+      text: "São Bento 🚆", empty: "", stops: 300, below: -1.5, on: true, off: false, none: null, missing: undefined, odd: NaN,
+      date: new Date(0), list: [1, { a: "b" }], long: "x".repeat(300_000),
+    }));
+    const { properties, timestamp } = (await seen(2)).find((e) => e.name === "all")!;
+    assert.deepEqual({ ...properties, long: properties.long.length }, {
+      text: "São Bento 🚆", empty: "", stops: 300, below: -1.5, on: true, off: false, date: "1970-01-01T00:00:00.000Z", list: `[1,{"a":"b"}]`, long: 300_000,
+    });
+    assert.ok(Math.abs(Date.parse(timestamp) - Date.now()) < 20_000);
+    assert.ok(Math.abs(Date.parse(state.batches[0]!.sent_at) - Date.now()) < 20_000);
+    assert.deepEqual(state.batches[0]!.context, { platform: "web", locale: "en-US", sdk_name: "lupa-web", sdk_version: "0.2.0" });
+  });
+
+  test("what the script before this one left behind still goes out", async (t) => {
+    const { page, base, seen } = await site(t);
+    const old = { id: "old", type: "page", name: "page_view", timestamp: new Date().toISOString(), anonymous_id: "a", session_id: "s", page: "/before" };
+    await page.route("**/lupa.js", (route) => route.abort());
+    await page.goto(base);
+    await page.evaluate((saved) => localStorage.setItem("lupa.queue", saved), JSON.stringify([old]));
+    await page.unroute("**/lupa.js");
+    await page.reload();
+    assert.ok((await seen(2)).some((e) => e.id === "old" && e.page === "/before"));
   });
 
   test("a refused key is not tried again", async (t) => {

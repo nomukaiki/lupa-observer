@@ -6,9 +6,10 @@ Website: [lupa.observer](https://lupa.observer)
 
 | Folder | What it is |
 |--------|------------|
+| [`proto/`](proto) | The contract between the SDKs and the service, in protobuf |
 | [`service/`](service) | The collector, the event store's schema, the query API and the dashboard: one Node 22 service on ClickHouse |
 | [`camera/`](camera) | Takes the pictures of websites for the dashboard: a browser, in a service of its own |
-| [`sdk/js/`](sdk/js) | SDK for websites: a 2 KB script, or an npm package |
+| [`sdk/js/`](sdk/js) | SDK for websites: a 3 KB script, or an npm package |
 | [`sdk/swift/`](sdk/swift) | SDK for iPhone, Watch, Mac, TV and Vision apps, as a Swift package |
 | [`infra/`](infra) | Terraform for Google Cloud: Cloud Run, and ClickHouse on a small VM |
 | [`docs/architecture.md`](docs/architecture.md) | How it fits together, and why |
@@ -42,6 +43,8 @@ npm run test:clickhouse -w service   # needs the ClickHouse from compose.yaml
 (cd camera && npm run typecheck && npm test)
 swift test                           # on a Mac, or in the swift:6.2 Docker image
 ```
+
+After a change in `proto/`, run `npm run generate` and `npm run lint:proto`. [Changing the contract](docs/architecture.md#an-events-way-in) says what is allowed.
 
 The browser tests need Playwright's Chromium once: `npx playwright install chromium-headless-shell`.
 
