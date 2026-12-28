@@ -23,7 +23,8 @@ function set(node, attributes) {
   for (const [name, value] of Object.entries(attributes)) {
     // Kept by name, so that morph.js can hand them on.
     if (name.startsWith("on")) {
-      node[name] = value;
+      // A handler that returns false would undo the click, on a checkbox too.
+      node[name] = (event) => void value(event);
       node.handlers = [...(node.handlers ?? []), name];
     }
     else if (value !== false && value !== undefined) node.setAttribute(name, value === true ? "" : value);

@@ -132,6 +132,28 @@ describe("an open dashboard", { concurrency: 4 }, () => {
     assert.ok(await page.locator("dialog").isVisible());
   });
 
+  test("every box in the setup prompt and beside a large picture can be ticked", async (t) => {
+    const { page } = await open(t);
+    await page.click("#setup");
+    const prompt = page.locator(".setup-dialog code");
+    await page.click("#dialog-clicks");
+    assert.equal(await page.isChecked("#dialog-clicks"), true);
+    assert.match(await prompt.innerText(), /data-clicks/);
+    await page.click("#dialog-pictures");
+    assert.equal(await page.isChecked("#dialog-pictures"), false);
+    await page.click("#dialog-only");
+    assert.equal(await page.isChecked("#dialog-only"), true);
+    assert.match(await prompt.innerText(), /^Send Lupa/);
+    assert.equal(await page.isVisible("#dialog-clicks"), false, "does not apply to screenshots only");
+    await page.click("#dialog-only");
+    assert.equal(await page.isChecked("#dialog-clicks"), true, "the choice is kept");
+    await page.keyboard.press("Escape");
+
+    await page.click("#screen-0-open");
+    await page.click("dialog input[type=checkbox]");
+    assert.equal(await page.isChecked("dialog input[type=checkbox]"), false);
+  });
+
   test("a message about a failed upload outlives a refresh", async (t) => {
     const { page, state, pass } = await open(t);
     const card = page.locator(".screen").first();
