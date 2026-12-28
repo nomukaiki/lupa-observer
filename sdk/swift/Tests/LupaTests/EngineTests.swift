@@ -2,7 +2,89 @@ import Foundation
 import Testing
 @testable import Lupa
 
-/// A server that answers with the given statuses in turn, then 202. nil is no connection.
+/// The fields of a protobuf message, by number. Enough to look at what was sent.
+private func fields(_ data: Data) -> [(Int, Any)] {
+    var rest = Array(data)[...]
+    func varint() -> UInt64 {
+        var value: UInt64 = 0, shift: UInt64 = 0
+        while let byte = rest.popFirst() {
+            value |= UInt64(byte & 127) << shift
+            shift += 7
+            if byte < 128 { break }
+        }
+        return value
+    }
+    var found: [(Int, Any)] = []
+    while !rest.isEmpty {
+        let tag = varint()
+        switch tag & 7 {
+        case 0: found.append((Int(tag >> 3), varint()))
+        case 1:
+            found.append((Int(tag >> 3), Double(bitPattern: rest.prefix(8).reversed().reduce(0) { $0 << 8 | UInt64($1) })))
+            rest = rest.dropFirst(8)
+        default:
+            let length = Int(varint())
+            found.append((Int(tag >> 3), Data(rest.prefix(length))))
+            rest = rest.dropFirst(length)
+        }
+    }
+    return found
+}
+
+private func readTime(_ data: Data) -> Date {
+    let parts = Dictionary(uniqueKeysWithValues: fields(data).map { ($0.0, Double($0.1 as! UInt64)) })
+    return Date(timeIntervalSince1970: (parts[1] ?? 0) + (parts[2] ?? 0) / 1e9)
+}
+
+/// Names the fields as proto/lupa/v1/collector.proto does.
+private func read(_ data: Data, _ names: [Int: String]) -> [String: Any] {
+    var result: [String: Any] = [:]
+    for (number, value) in fields(data) {
+        let name = names[number]!
+        if name == "timestamp" || name == "sent_at" {
+            result[name] = readTime(value as! Data)
+        } else if name == "properties" {
+            var properties: [String: Any] = [:]
+            for (_, entry) in fields(value as! Data) {
+                let pair = fields(entry as! Data)
+                let (kind, inner) = fields(pair[1].1 as! Data)[0]
+                properties[String(decoding: pair[0].1 as! Data, as: UTF8.self)] =
+                    kind == 4 ? (inner as! UInt64 == 1) : kind == 3 ? String(decoding: inner as! Data, as: UTF8.self) : inner
+            }
+            result[name] = properties
+        } else if let text = value as? Data {
+            result[name] = String(decoding: text, as: UTF8.self)
+        } else {
+            result[name] = value
+        }
+    }
+    return result
+}
+
+private func readBatch(_ data: Data) -> [String: Any] {
+    var batch: [String: Any] = [:], events: [[String: Any]] = [], taps: [[String: Any]] = []
+    for (number, value) in fields(data) {
+        let value = value as! Data
+        switch number {
+        case 1: batch["write_key"] = String(decoding: value, as: UTF8.self)
+        case 2: batch["sent_at"] = readTime(value)
+        case 3: batch["context"] = read(value, [1: "platform", 2: "app_version", 3: "os", 4: "os_version", 5: "device", 6: "locale", 7: "sdk_name", 8: "sdk_version"])
+        case 4:
+            var event = read(value, [1: "id", 2: "type", 3: "name", 4: "timestamp", 5: "anonymous_id", 6: "user_id", 7: "session_id", 8: "page", 11: "properties"])
+            event["type"] = ["", "track", "page", "screen", "identify"][Int(event["type"] as? UInt64 ?? 0)]
+            events.append(event)
+        default:
+            var tap = read(value, [1: "id", 2: "timestamp", 3: "page", 4: "x", 5: "y"])
+            tap["type"] = "tap"
+            taps.append(tap)
+        }
+    }
+    batch["events"] = events
+    batch["taps"] = taps
+    return batch
+}
+
+/// A server that answers with the given statuses in turn, then 200. nil is no connection.
 private final class FakeServer: Sendable {
     private let state = Locked<(answers: [Int?], bodies: [Data])>(([], []))
 
@@ -12,17 +94,17 @@ private final class FakeServer: Sendable {
         { [state] body, completion in
             let answer = state.withLock { state -> Int? in
                 state.bodies.append(body)
-                return state.answers.isEmpty ? 202 : state.answers.removeFirst()
+                return state.answers.isEmpty ? 200 : state.answers.removeFirst()
             }
             completion(answer)
         }
     }
 
     var batches: [[String: Any]] {
-        state.withLock { $0.bodies }.map { try! JSONSerialization.jsonObject(with: $0) as! [String: Any] }
+        state.withLock { $0.bodies }.map(readBatch)
     }
 
-    var events: [[String: Any]] { batches.flatMap { $0["events"] as! [[String: Any]] } }
+    var events: [[String: Any]] { batches.flatMap { $0["events"] as! [[String: Any]] + ($0["taps"] as! [[String: Any]]) } }
     func values(_ key: String) -> [String?] { events.map { $0[key] as? String } }
 }
 
@@ -68,7 +150,7 @@ private extension Engine {
 
     let batch = try #require(server.batches.first)
     #expect(batch["write_key"] as? String == "lw_test")
-    #expect(batch["sent_at"] as? String == "2027-01-15T08:00:00.000Z")
+    #expect(batch["sent_at"] as? Date == Date(timeIntervalSince1970: 1_800_000_000))
     let context = try #require(batch["context"] as? [String: String])
     #expect(context["platform"] == "ios")
     #expect(context["app_version"] == "1.2")
@@ -76,10 +158,10 @@ private extension Engine {
 
     #expect(server.values("type") == ["screen", "track"])
     #expect(server.values("page") == ["Trips", "Trips"])
-    #expect(server.values("timestamp")[0] == "2027-01-15T08:00:00.000Z")
+    #expect(server.events[0]["timestamp"] as? Date == Date(timeIntervalSince1970: 1_800_000_000))
     let properties = try #require(server.events[1]["properties"] as? [String: Any])
     #expect(properties["from"] as? String == "LST")
-    #expect(properties["stops"] as? Int == 3)
+    #expect(properties["stops"] as? Double == 3)
     #expect(properties["direct"] as? Bool == true)
     #expect(properties["km"] as? Double == 1.5)
 }
@@ -107,7 +189,7 @@ private extension Engine {
 @Test func aDamagedLineDoesNotSpoilTheRest() async throws {
     let server = FakeServer(), device = Device()
     try FileManager.default.createDirectory(at: device.directory, withIntermediateDirectories: true)
-    try Data("{\"id\":\"a\",\"name\":\"kept\"}\n{\"id\":\"b\",\"na".utf8).write(to: device.directory.appendingPathComponent("events.jsonl"))
+    try Data("{\"id\":\"a\",\"type\":\"track\",\"name\":\"kept\"}\n{\"id\":\"b\",\"na".utf8).write(to: device.directory.appendingPathComponent("events.jsonl"))
     await device.launch(server).flushed()
     #expect(server.values("name") == ["kept"])
 }
@@ -122,8 +204,8 @@ private extension Engine {
 }
 
 @Test func triesAgainOnlyWhenItCanHelp() {
-    #expect([nil, 408, 429, 500, 503].allSatisfy { !Engine.isSettled($0) })
-    #expect([202, 400, 401, 403, 413].allSatisfy { Engine.isSettled($0) })
+    #expect([nil, 404, 405, 408, 429, 500, 503].allSatisfy { !Engine.isSettled($0) })
+    #expect([200, 400, 401, 403, 413].allSatisfy { Engine.isSettled($0) })
 }
 
 @Test func identifyLastsUntilReset() async {
@@ -212,4 +294,23 @@ private extension Engine {
     engine.tap(x: 0.5, y: 0.5)
     await engine.flushed()
     #expect(server.batches.isEmpty)
+}
+
+@Test func writesWhatTheContractSays() throws {
+    let time = #""timestamp":"2027-01-15T08:00:00.250Z""#
+    let events = [
+        #"{"id":"e-1","type":"screen","name":"screen_view",\#(time),"anonymous_id":"anon","user_id":"user-7","session_id":"s","page":"Trips","properties":{}}"#,
+        #"{"id":"e-2","type":"track","name":"trip_added",\#(time),"anonymous_id":"anon","session_id":"s","properties":{"stops":300,"from":"São Bento 🚆","km":1.5,"direct":true,"none":""}}"#,
+        #"{"id":"t-1","type":"tap",\#(time),"page":"Trips","x":0,"y":0.75}"#,
+        #"{"id":"e-3","type":"identify","name":"identify",\#(time),"anonymous_id":"anon","user_id":"user-7","session_id":"s","properties":{}}"#,
+    ]
+    var context = Context(platform: "ios", appVersion: "1.2", os: "iOS", osVersion: "18.1", device: "iPhone17,1", locale: "en-GB")
+    context.sdkVersion = "test"
+    let batch = Wire.batch(writeKey: "lw_test", sentAt: Date(timeIntervalSince1970: 1_800_000_005), context: context, events: events.map { Data($0.utf8) })
+    let written = batch.map { String(format: "%02x", $0) }.joined()
+
+    // The service's tests read this file with the code generated from the contract.
+    let file = URL(fileURLWithPath: #filePath).appendingPathComponent("../../../../../proto/testdata/swift-batch.hex").standardized
+    let expected = try String(contentsOf: file, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines)
+    #expect(written == expected)
 }

@@ -28,7 +28,8 @@ final class Engine: @unchecked Sendable {
     private let flushInterval: TimeInterval
     private let now: @Sendable () -> Date
 
-    /// Encoded events, oldest first. `file` holds the same.
+    /// Events as JSON, oldest first. `file` holds the same. They turn into protobuf as they leave, so
+    /// that what an earlier version of the app left on disk goes out too.
     private var pending: [Data] = []
     /// How many events at the front of `pending` are on their way.
     private var inFlight = 0
@@ -179,9 +180,8 @@ final class Engine: @unchecked Sendable {
         timer = nil
         guard !pending.isEmpty else { return finishIdle() }
         let batch = Array(pending.prefix(Self.batchSize))
-        guard let body = body(for: batch) else { return finishIdle() }
         inFlight = batch.count
-        transport(body) { [self] status in
+        transport(Wire.batch(writeKey: writeKey, sentAt: now(), context: context, events: batch)) { [self] status in
             queue.async { [self] in sent(batch: batch, status: status) }
         }
     }
@@ -204,7 +204,8 @@ final class Engine: @unchecked Sendable {
     /// Stored, or refused in a way that sending again cannot change.
     static func isSettled(_ status: Int?) -> Bool {
         guard let status else { return false }
-        return status < 500 && status != 408 && status != 429
+        // 404 and 405 come from a Lupa that is older than this SDK, and will be updated.
+        return status < 500 && ![404, 405, 408, 429].contains(status)
     }
 
     private func schedule(after seconds: TimeInterval) {
@@ -218,22 +219,6 @@ final class Engine: @unchecked Sendable {
         let callbacks = whenIdle
         whenIdle = []
         callbacks.forEach { $0() }
-    }
-
-    private func body(for batch: [Data]) -> Data? {
-        struct Envelope: Encodable {
-            let write_key: String
-            let sent_at: String
-            let context: Context
-        }
-        let envelope = Envelope(write_key: writeKey, sent_at: Self.timestamp(now()), context: context)
-        guard var body = try? Self.encoder.encode(envelope) else { return nil }
-        // The events are JSON already: put them in as they are.
-        body.removeLast()
-        body.append(contentsOf: Data(#","events":["#.utf8))
-        body.append(contentsOf: batch.joined(separator: Data(",".utf8)))
-        body.append(contentsOf: Data("]}".utf8))
-        return body
     }
 
     private func anonymousID() -> String {

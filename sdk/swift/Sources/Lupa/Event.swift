@@ -37,7 +37,7 @@ struct AnyValue: Encodable {
 }
 
 /// What a batch says about the app and the device it runs on.
-struct Context: Encodable, Sendable {
+struct Context: Sendable {
     var platform: String
     var appVersion: String?
     var os: String
@@ -45,15 +45,7 @@ struct Context: Encodable, Sendable {
     var device: String
     var locale: String
     var sdkName = "lupa-swift"
-    var sdkVersion = "0.1.0"
-
-    enum CodingKeys: String, CodingKey {
-        case platform, os, device, locale
-        case appVersion = "app_version"
-        case osVersion = "os_version"
-        case sdkName = "sdk_name"
-        case sdkVersion = "sdk_version"
-    }
+    var sdkVersion = "0.2.0"
 
     static var device: Context {
         let version = ProcessInfo.processInfo.operatingSystemVersion

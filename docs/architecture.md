@@ -2,7 +2,7 @@
 
 ```
 website ──lupa.js──┐
-                   ├─HTTPS─▶ collector ──▶ ClickHouse ──▶ query API ──▶ dashboard
+                   ├─Connect▶ collector ──▶ ClickHouse ──▶ query API ──▶ dashboard
 iOS app ──Swift────┘         (service/)     events        (service/)     (service/public)
 ```
 
@@ -15,7 +15,10 @@ One service does all of it, except for [pictures of websites](#pictures-of-websi
 | Own SDKs and collector, no GA4 or Firebase | Events arrive in seconds and stay ours |
 | ClickHouse serves everything; BigQuery only for archives and heavy one-off queries | Fast dashboards at a flat cost |
 | ClickHouse on one small VM, not ClickHouse Cloud | Live events would keep a paid-by-the-hour service awake all day. One machine means a minute away at a restart, which the SDKs bridge |
-| TypeScript on plain Node 22, no runtime dependencies | Same language as the web SDK; nothing to compile, patch or audit |
+| TypeScript on plain Node 22; the only runtime dependencies are Connect and protobuf | Same language as the web SDK; nothing to compile, and little to patch or audit |
+| Events follow a [protobuf contract](../proto/lupa/v1/collector.proto) and travel over [Connect](https://connectrpc.com/docs/protocol), not native gRPC | One typed contract for the service and every SDK, and CI refuses a change that would break copies already installed. Native gRPC needs HTTP/2 trailers all the way: Cloudflare Workers offer that only in a private beta, Cloud Run would need a port that speaks nothing but HTTP/2, and browsers cannot do it at all. The same `.proto` would serve it later |
+| The SDKs write protobuf by hand, in about 100 lines each | A library would take the web script from 3 KB to over 20, and give every Apple app a dependency. Tests read what they write with the generated code |
+| The dashboard's own `/api` and `/v1/pictures` stay HTTP with JSON and JPEG | The dashboard is served by the service it talks to, so the two cannot drift apart, and a project sends pictures with `curl` |
 | No Postgres yet: apps are a setting | A handful of our own apps does not need sign-up or an admin screen |
 | No queue in front of ClickHouse | A request is acknowledged only once ClickHouse has written it; until then the SDKs keep the events and send again |
 | The dashboard asks every few seconds whether anything is new, and holds no connection open | Cloud Run bills an open connection for as long as it lasts and cuts it at its time limit, and an event may reach another instance than the one a dashboard is connected to |
@@ -27,34 +30,41 @@ One service does all of it, except for [pictures of websites](#pictures-of-websi
 
 ## An event's way in
 
-`POST /v1/events`, up to 100 events and 512 KB:
+[`proto/lupa/v1/collector.proto`](../proto/lupa/v1/collector.proto) says what a batch holds: one method, `lupa.v1.CollectorService/Collect`, with up to 100 events and 512 KB. The SDKs call it with a plain `POST` of the protobuf message, as the Connect protocol has it. The service takes gRPC-Web and JSON at the same address, so it can be tried by hand:
 
-```json
-{
-  "write_key": "lw_…",
-  "sent_at": "2026-12-23T21:00:05Z",
-  "context": { "platform": "ios", "app_version": "1.4", "os": "iOS", "os_version": "18.2", "device": "iPhone17,1", "locale": "en-GB", "sdk_name": "lupa-swift", "sdk_version": "0.1.0" },
-  "events": [
-    {
-      "id": "b3f1…", "type": "track", "name": "trip_added", "timestamp": "2026-12-23T21:00:00Z",
-      "anonymous_id": "9c2e…", "user_id": "optional", "session_id": "77aa…",
-      "page": "Trips", "properties": { "from": "LST" }
-    }
-  ]
-}
+```bash
+curl https://lupa.observer/lupa.v1.CollectorService/Collect -H 'Content-Type: application/json' -d '{
+  "writeKey": "lw_…",
+  "context": { "platform": "ios", "appVersion": "1.4" },
+  "events": [{
+    "id": "b3f1…", "type": "EVENT_TYPE_TRACK", "name": "trip_added", "timestamp": "2026-12-23T21:00:00Z",
+    "anonymousId": "9c2e…", "sessionId": "77aa…", "page": "Trips", "properties": { "from": "LST" }
+  }]
+}'
 ```
-
-`type` is `track`, `page`, `screen` or `identify`. Web events can also carry `referrer` and `utm`.
 
 | Answer | Meaning | What an SDK does |
 |--------|---------|------------------|
-| 202 `{ accepted, rejected }` | Stored. Malformed events, and those over 30 days old, are left out and counted | Forgets the batch |
+| 200 `{ accepted, rejected }` | Stored. Malformed events, and those over 30 days old, are left out and counted | Forgets the batch |
 | 400, 401, 403, 413 | Will never work | Forgets the batch |
-| 408, 429, 5xx, no answer | Not stored | Keeps it and tries again, waiting longer each time |
+| 404, 405 | A Lupa older than the SDK, during a deploy or after a rollback | Keeps it and tries again, waiting longer each time |
+| 408, 429, 5xx, no answer | Not stored | The same |
+
+- **Changing the contract.** Add fields; never reuse or renumber one. `npm run generate` writes the service's code from it. The SDKs' encoders are `sdk/js/src/wire.ts` and `sdk/swift/Sources/Lupa/Wire.swift`.
+- **No content type from the web SDK.** Naming one would make browsers ask for permission (a CORS preflight) before each batch, so the service takes a request without one as protobuf.
+- **The older way in**, `POST /v1/events` with JSON, stays for the copies of apps already on people's devices. The SDKs before 0.2.0 use it, and so may a site with a client of its own, so the way to know that nobody does is the host's request log, not the events:
+
+  ```bash
+  gcloud logging read 'resource.labels.service_name="lupa" httpRequest.requestUrl:"/v1/events"' --freshness=30d --limit=10 --format='value(timestamp, httpRequest.userAgent)'
+  ```
+- **Sent twice, stored once.** The event id is part of the table's sorting key, `ReplacingMergeTree` drops the copies, and queries read with `FINAL`.
+- **Wrong device clocks** are corrected with `sent_at` when they are more than 5 minutes off.
+- **People.** Once an anonymous id is seen with a user id, all its events count as that user, including those from before signing in.
+- **Tenants.** `workspace_id` comes first in the sorting key and is in every query. There is one workspace today.
 
 ### Limits
 
-Write keys are public, so anyone can copy one and send made-up events. `limits.ts` keeps that from becoming a flood. It counts events, not requests:
+Write keys are public, so anyone can copy one and send made-up events. `limits.ts` keeps that from becoming a flood, whichever way in is used. It counts events, not requests:
 
 | For | At once | After that |
 |---|---|---|
@@ -68,13 +78,6 @@ A batch over the limit gets 429 and nothing of it is stored. The SDKs keep it an
 - **Whose address.** Anyone can write a header, and Cloud Run can be called without going through the proxy. So the proxy's `X-Visitor-Address` counts only together with `PROXY_KEY`, which only the two of them know. Everyone else counts by the address Cloud Run saw. Without `PROXY_KEY` there is only the limit per app.
 - **Only in memory.** An address is forgotten a few minutes after its last request, and is never stored or logged. An IPv6 address counts as its /64 network, since one connection has all of those.
 - **Per instance.** Cloud Run may run up to three, and each counts for itself, so in the worst case the limits are three times as high.
-
-### Details
-
-- **Sent twice, stored once.** The event id is part of the table's sorting key, `ReplacingMergeTree` drops the copies, and queries read with `FINAL`.
-- **Wrong device clocks** are corrected with `sent_at` when they are more than 5 minutes off.
-- **People.** Once an anonymous id is seen with a user id, all its events count as that user, including those from before signing in.
-- **Tenants.** `workspace_id` comes first in the sorting key and is in every query. There is one workspace today.
 
 ## New data on an open page
 
@@ -129,7 +132,7 @@ Both take `Authorization: Bearer lp_…`, the app's picture key. It is not the w
 
 ### Clicks
 
-With `data-clicks` or `recordsTaps`, the SDKs also send `{ "id", "type": "tap", "timestamp", "page", "x", "y" }`, where `x` and `y` are parts of the page's width and height. The dashboard draws them over the picture.
+With `data-clicks` or `recordsTaps`, the SDKs also send a `Tap` with an id, a time, the page, `x` and `y`, where `x` and `y` are parts of the page's width and height. The dashboard draws them over the picture.
 
 - **Off unless asked for**, because it is one more thing for an app's privacy policy to mention.
 - **No person, session or minute.** Taps have a table of their own, `taps`, with only the hour. In order, the taps on a number pad would spell out a PIN. They are deleted after 100 days.

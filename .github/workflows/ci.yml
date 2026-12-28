@@ -52,6 +52,36 @@ jobs:
       - run: docker build -t lupa .
       - run: docker build -t lupa-camera camera
 
+  contract:
+    name: Contract
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run lint:proto
+      - name: The generated code matches proto/
+        run: |
+          npm run generate
+          git add --intent-to-add service/src/gen
+          git diff --exit-code -- service/src/gen
+      - name: Old copies of the SDKs still understand it
+        if: github.event_name == 'pull_request'
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          if git cat-file -e "$BASE:proto" 2>/dev/null; then
+            npx buf breaking --against ".git#ref=$BASE"
+          else
+            echo "There is no contract before this change"
+          fi
+
   terraform:
     name: Terraform
     runs-on: ubuntu-latest
@@ -95,7 +125,7 @@ jobs:
   # Set up in infra/README.md, "From GitHub". Without the DEPLOY variable, as in a fork, it is skipped.
   deploy:
     name: Deploy to Cloud Run
-    needs: [javascript, image, terraform]
+    needs: [javascript, image, contract, terraform]
     if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && vars.DEPLOY == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
