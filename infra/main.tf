@@ -4,7 +4,7 @@ locals {
   camera_image = "${google_artifact_registry_repository.images.registry_uri}/camera:${var.camera_tag}"
   google       = var.google_client_id != ""
   # The dashboard password stays generated, so it is there again if Google sign-in is taken out.
-  generated = toset(["clickhouse-password", "dashboard-password", "session-key"])
+  generated = toset(["clickhouse-password", "dashboard-password", "session-key", "proxy-key"])
   secrets = setunion(
     local.generated,
     local.google ? ["google-client-secret"] : [],

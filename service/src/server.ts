@@ -272,6 +272,7 @@ export function createHandler(config: Config, store: Store): RequestListener {
         res.destroy();
         return;
       }
+      if (known && error.retryAfter) res.setHeader("Retry-After", String(error.retryAfter));
       // The rest of a body that is too large is never read, which ends the connection: say so,
       // or a client may send its next request down it.
       if (known && error.status === 413) res.setHeader("Connection", "close");

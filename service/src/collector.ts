@@ -1,13 +1,14 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { fromBinary } from "@bufbuild/protobuf";
 import type { Timestamp } from "@bufbuild/protobuf/wkt";
-import { Code, ConnectError, cors, createConnectRouter } from "@connectrpc/connect";
+import { Code, ConnectError, cors, createConnectRouter, createContextKey, createContextValues } from "@connectrpc/connect";
 import { compressionGzip, rejectInvalidNodeRequest, universalRequestFromNodeRequest, universalResponseToNodeResponse } from "@connectrpc/connect-node";
 import type { Store } from "./clickhouse.ts";
 import type { Config } from "./config.ts";
 import { type CollectRequest, CollectRequestSchema, CollectorService, EventType } from "./gen/lupa/v1/collector_pb.js";
 import { HttpError, readBody, readBytes, send } from "./http.ts";
 import { MAX_BODY_BYTES, MAX_EVENTS, toRows } from "./ingest.ts";
+import { IngestLimits, visitorAddress } from "./limits.ts";
 import { isBot } from "./useragent.ts";
 
 type Json = Record<string, unknown>;
@@ -32,6 +33,9 @@ const TYPES: Partial<Record<EventType, string>> = {
   [EventType.IDENTIFY]: "identify",
 };
 
+/** Whose allowance a request counts against. Undefined: only the app's. */
+const ADDRESS = createContextKey<string | undefined>(undefined);
+
 /**
  * The public way in for events. `collect` speaks the contract, over Connect or
  * gRPC-Web. `collectJson` is the older JSON, which copies of apps already on
@@ -39,8 +43,16 @@ const TYPES: Partial<Record<EventType, string>> = {
  */
 export function createCollector(config: Config, store: Store): { collect: Handler; collectJson: Handler } {
   const appsByKey = new Map(config.apps.map((app) => [app.writeKey, app]));
+  const limits = new IngestLimits();
 
-  async function add(body: Json, header: (name: string) => string): Promise<Answer> {
+  /** Before the body is read, so that a flood costs as little as possible. */
+  function arrive(req: IncomingMessage): string | undefined {
+    const address = visitorAddress(req, config.proxyKey);
+    notTooMany(limits.arrive(address));
+    return address;
+  }
+
+  async function add(body: Json, address: string | undefined, header: (name: string) => string): Promise<Answer> {
     const app = typeof body?.write_key === "string" ? appsByKey.get(body.write_key) : undefined;
     if (!app) throw new HttpError(401, "Unknown write_key");
     const origin = header("origin");
@@ -50,6 +62,7 @@ export function createCollector(config: Config, store: Store): { collect: Handle
     if (!Array.isArray(body.events) || body.events.length === 0 || body.events.length > MAX_EVENTS) {
       throw new HttpError(400, `events must be a list of 1 to ${MAX_EVENTS}`);
     }
+    notTooMany(limits.store(address, app.id, body.events.length));
 
     const userAgent = header("user-agent");
     // Only for the web: an app's user agent starts with its own name, which may say anything.
@@ -73,11 +86,14 @@ export function createCollector(config: Config, store: Store): { collect: Handle
 
   const router = createConnectRouter({ readMaxBytes: MAX_BODY_BYTES, acceptCompression: [compressionGzip] });
   router.service(CollectorService, {
-    async collect(request, { requestHeader }) {
+    async collect(request, { requestHeader, values }) {
       try {
-        return await add(toBody(request), (name) => requestHeader.get(name) ?? "");
+        return await add(toBody(request), values.get(ADDRESS), (name) => requestHeader.get(name) ?? "");
       } catch (error) {
-        if (error instanceof HttpError) throw new ConnectError(error.message, CODES[error.status] ?? Code.Unknown);
+        if (error instanceof HttpError) {
+          const headers = error.retryAfter ? { "Retry-After": String(error.retryAfter) } : undefined;
+          throw new ConnectError(error.message, CODES[error.status] ?? Code.Unknown, headers);
+        }
         console.error("Collecting events failed:", error);
         throw error;
       }
@@ -88,11 +104,12 @@ export function createCollector(config: Config, store: Store): { collect: Handle
   return {
     async collect(req, res) {
       if (preflight(req, res, cors.allowedHeaders)) return;
+      const address = arrive(req);
       if (rejectInvalidNodeRequest(req)) throw new HttpError(400, "The Host header is not valid");
       res.setHeader("Access-Control-Expose-Headers", cors.exposedHeaders.join(", "));
       // The web SDK leaves the type out, because naming it would cost a CORS preflight before each batch.
       const type = (req.headers["content-type"] ??= PROTO);
-      const request = universalRequestFromNodeRequest(req, res, undefined, undefined);
+      const request = universalRequestFromNodeRequest(req, res, undefined, createContextValues().set(ADDRESS, address));
       // Two answers of our own. Connect would call these a bad moment (429 and 500), and an SDK
       // would send the same batch again for ever.
       const body = await readBytes(req, MAX_BODY_BYTES);
@@ -108,6 +125,7 @@ export function createCollector(config: Config, store: Store): { collect: Handle
 
     async collectJson(req, res) {
       if (preflight(req, res, ["Content-Type"])) return;
+      const address = arrive(req);
       let body: Json;
       try {
         body = JSON.parse(await readBody(req, MAX_BODY_BYTES));
@@ -115,9 +133,14 @@ export function createCollector(config: Config, store: Store): { collect: Handle
         if (error instanceof HttpError) throw error;
         throw new HttpError(400, "The body is not JSON");
       }
-      send(res, 202, await add(body, (name) => [req.headers[name]].flat()[0] ?? ""));
+      send(res, 202, await add(body, address, (name) => [req.headers[name]].flat()[0] ?? ""));
     },
   };
+}
+
+/** The SDKs keep the events after a 429 and send them again later. */
+function notTooMany(wait: number): void {
+  if (wait > 0) throw new HttpError(429, "Too many events, send again later", wait);
 }
 
 /** Any site may call the collector; which origins count is checked per app. True when that was all there is to answer. */

@@ -6,7 +6,7 @@ website ──lupa.js──┐
 iOS app ──Swift────┘         (service/)     events        (service/)     (service/public)
 ```
 
-One service does all of it, except for [pictures of websites](#pictures-of-websites), and one ClickHouse table holds the events. The service keeps nothing in memory between requests except failed sign-in attempts and short-lived answers, so it can scale to zero and to several instances.
+One service does all of it, except for [pictures of websites](#pictures-of-websites), and one ClickHouse table holds the events. The service keeps nothing in memory between requests except failed sign-in attempts, [how much was sent lately](#limits) and short-lived answers, so it can scale to zero and to several instances.
 
 ## Decisions
 
@@ -61,6 +61,23 @@ curl https://lupa.observer/lupa.v1.CollectorService/Collect -H 'Content-Type: ap
 - **Wrong device clocks** are corrected with `sent_at` when they are more than 5 minutes off.
 - **People.** Once an anonymous id is seen with a user id, all its events count as that user, including those from before signing in.
 - **Tenants.** `workspace_id` comes first in the sorting key and is in every query. There is one workspace today.
+
+### Limits
+
+Write keys are public, so anyone can copy one and send made-up events. `limits.ts` keeps that from becoming a flood, whichever way in is used. It counts events, not requests:
+
+| For | At once | After that |
+|---|---|---|
+| One visitor's address | 1,000 | 300 a minute |
+| One app, all visitors together | 10,000 | 3,000 a minute |
+
+A batch over the limit gets 429 and nothing of it is stored. The SDKs keep it and send it again, so a real rush arrives late. Events are lost only once a device has more waiting than its SDK keeps.
+
+- **One address cannot shut an app out:** it takes at least ten to use up an app's allowance.
+- **What it does not stop:** a few made-up events, or a flood from many addresses, up to the app's limit.
+- **Whose address.** Anyone can write a header, and Cloud Run can be called without going through the proxy. So the proxy's `X-Visitor-Address` counts only together with `PROXY_KEY`, which only the two of them know. Everyone else counts by the address Cloud Run saw. Without `PROXY_KEY` there is only the limit per app.
+- **Only in memory.** An address is forgotten a few minutes after its last request, and is never stored or logged. An IPv6 address counts as its /64 network, since one connection has all of those.
+- **Per instance.** Cloud Run may run up to three, and each counts for itself, so in the worst case the limits are three times as high.
 
 ## New data on an open page
 
@@ -124,7 +141,7 @@ With `data-clicks` or `recordsTaps`, the SDKs also send a `Tap` with an id, a ti
 
 ## Privacy
 
-- The IP address is never stored. The country comes from the `CF-IPCountry` header that Cloudflare adds (`LUPA_COUNTRY_HEADER` names another; the Worker in `infra/cloudflare` sends `X-Visitor-Country`), so without a proxy in front there is no country, and a client could make one up. The host's own request logs may still hold IP addresses for a while: Cloud Run's do.
+- The IP address is never stored; it is held in memory for a few minutes to [limit floods](#limits). The country comes from the `CF-IPCountry` header that Cloudflare adds (`LUPA_COUNTRY_HEADER` names another; the Worker in `infra/cloudflare` sends `X-Visitor-Country`), so without a proxy in front there is no country, and a client could make one up. The host's own request logs may still hold IP addresses for a while: Cloud Run's do.
 - The web SDK sends the path of a page, never its query string, and only the host of the page that linked to it.
 - Browser and system are stored as families ("Safari", "iOS"), not as the full user agent.
 - The SDKs keep a random id on the device but set no cookies. In the EU and UK that id needs consent just as a cookie does: use `requireConsent`, or `persistence: "memory"` on the web.
