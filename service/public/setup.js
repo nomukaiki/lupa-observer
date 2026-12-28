@@ -13,7 +13,7 @@ function setup(app, prefix, open = false) {
   const status = el("span", { role: "status", class: "muted" });
   const write = () => {
     text.textContent = open && chosen.only ? screenshotPrompt(app, location.origin) : setupPrompt(app, location.origin, chosen);
-    for (const box of extras) box.disabled = open && chosen.only;
+    for (const label of extras) label.hidden = open && chosen.only;
     secret.hidden = !chosen.pictures && !(open && chosen.only);
     status.textContent = "";
   };
@@ -34,7 +34,7 @@ function setup(app, prefix, open = false) {
     option("clicks", "Also record where people click and tap, for the heatmaps"),
     option("pictures", "Also take screenshots with made-up data, for the screens Lupa cannot open itself"),
   ];
-  const extras = options.slice(-2).map((label) => label.querySelector("input"));
+  const extras = options.slice(-2);
   const secret = el("p", { class: "muted" }, `With screenshots, the prompt holds a secret key for the pictures of ${app.name}. Paste it only into your own project.`);
   write();
   return el("div", { class: "prompt" },
