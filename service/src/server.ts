@@ -272,6 +272,9 @@ export function createHandler(config: Config, store: Store): RequestListener {
         res.destroy();
         return;
       }
+      // The rest of a body that is too large is never read, which ends the connection: say so,
+      // or a client may send its next request down it.
+      if (known && error.status === 413) res.setHeader("Connection", "close");
       send(res, known ? error.status : 500, { error: known ? error.message : "Something went wrong" });
     });
   };
