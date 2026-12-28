@@ -42,7 +42,7 @@ body {
   color: var(--ink);
   font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif;
 }
-header, .layout { max-width: 1340px; margin: 0 auto; padding: 0 20px; }
+header, .layout { padding: 0 20px; }
 header { display: flex; align-items: center; justify-content: space-between; height: 60px; }
 .layout { display: grid; grid-template-columns: 200px minmax(0, 1fr); gap: 28px; align-items: start; padding-bottom: 48px; }
 main.loading { opacity: 0.55; }
@@ -109,7 +109,8 @@ button { cursor: pointer; }
 .delta .up { color: var(--good); font-weight: 600; }
 .delta .down { color: var(--bad); font-weight: 600; }
 
-.charts { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(420px, 100%), 1fr)); gap: 12px; margin-bottom: 12px; }
+/* At most two in a row. */
+.charts { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(max(420px, 34%), 100%), 1fr)); gap: 12px; margin-bottom: 12px; }
 .lists { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(320px, 100%), 1fr)); gap: 12px; align-items: start; }
 
 .screens { margin: 24px 0; }
@@ -157,7 +158,7 @@ button { cursor: pointer; }
 .screen .error { margin: 0; color: var(--bad); }
 
 .plot { position: relative; margin-top: 12px; }
-.plot svg { display: block; width: 100%; height: 200px; overflow: visible; touch-action: pan-y; }
+.plot svg { display: block; width: 100%; overflow: visible; touch-action: pan-y; }
 .plot text { fill: var(--ink-2); font-size: 12px; font-variant-numeric: tabular-nums; }
 .plot .grid { stroke: var(--grid); }
 .plot .base { stroke: var(--axis); }
@@ -192,7 +193,7 @@ tbody tr + tr > * { border-top: 1px solid var(--grid); }
 .bars progress::-webkit-progress-value { background: var(--series); border-radius: 0 3px 3px 0; }
 .bars progress::-moz-progress-bar { background: var(--series); border-radius: 0 3px 3px 0; }
 
-.comparison { margin-bottom: 12px; }
+.comparison { grid-column: 1 / -1; }
 .comparison .num { width: 84px; }
 .comparison table { min-width: 480px; }
 .comparison > p { margin: 8px 0 0; }
@@ -271,3 +272,44 @@ pre { white-space: pre-wrap; overflow-wrap: anywhere; padding: 12px; background:
 .pages td:first-child { width: 24%; }
 .pages td:nth-child(3) { width: 26%; }
 .setup ul { margin: 8px 0 0; padding-left: 18px; }
+
+/* A wide window shows more side by side, rather than the same things stretched. */
+@media (min-width: 1600px) {
+  header, .layout { padding: 0 28px; }
+  .layout { grid-template-columns: 220px minmax(0, 1fr); padding-bottom: 48px; }
+
+  .charts { grid-template-columns: repeat(auto-fit, minmax(420px, 1fr)); }
+  .lists { grid-template-columns: repeat(auto-fit, minmax(max(300px, (100% - 36px) / 4), 1fr)); }
+  .comparison { grid-column: auto; }
+  .comparison .num { width: 64px; }
+  .comparison table { min-width: 0; }
+
+  .apps { padding: 0; background: none; border: 0; border-radius: 0; overflow: visible; }
+  .apps table, .apps tr, .apps td { display: block; margin: 0; padding: 0; }
+  .apps thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .apps tbody { display: grid; grid-template-columns: repeat(auto-fill, minmax(340px, 1fr)); gap: 12px; }
+  .apps tbody tr { display: grid; grid-template-columns: 1fr 1fr; gap: 12px 16px; padding: 16px; background: var(--surface); border: 1px solid var(--border); border-radius: 10px; }
+  .apps tbody tr > * { border: 0; }
+  .apps td:first-child { grid-column: 1 / -1; font-size: 17px; font-weight: 600; overflow-wrap: anywhere; }
+  .apps td.num { font-size: 20px; line-height: 1.25; font-weight: 600; text-align: left; white-space: nowrap; }
+  .apps td.num::before { content: attr(data-label); display: block; font-size: 13px; font-weight: 400; color: var(--ink-2); }
+
+  .engine { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); gap: 12px; align-items: start; }
+  .engine .charts { grid-template-columns: minmax(0, 1fr); margin: 0; }
+  .findings { display: grid; grid-template-columns: 1fr 1fr; gap: 0 40px; }
+  .findings li:nth-child(2) { padding-top: 0; border-top: 0; }
+
+  .waiting { max-width: none; }
+  .waiting .prompt { display: grid; grid-template-columns: minmax(0, 60ch) minmax(0, 1fr); grid-template-rows: repeat(5, auto) 1fr; column-gap: 40px; }
+  .waiting .read { grid-column: 2; grid-row: 1 / -1; margin-top: 8px; }
+  .waiting > details { max-width: 60ch; }
+}
+/* The dozen screens in two rows, with pictures that grow with their cards; fewer screens share the row. */
+@media (min-width: 1800px) {
+  .screens .cards { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+  .screens .cards:not(:has(> :nth-child(6))) { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+  .screens .cards:not(:has(> :nth-child(5))) { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .screen { container-type: inline-size; }
+  .screen .shot, .screen .add { height: clamp(300px, 110cqi, 480px); }
+  .screen .picture img { max-height: calc(clamp(300px, 110cqi, 480px) - 2px); }
+}

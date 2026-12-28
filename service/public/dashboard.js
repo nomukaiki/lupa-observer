@@ -216,7 +216,7 @@ function replace(content) {
   const open = main.dataset.shown === shown ? [...main.querySelectorAll("details")].map((d) => d.open) : [];
   main.dataset.shown = shown;
   main.replaceChildren(...content);
-  main.querySelectorAll("details").forEach((d, i) => { d.open = open[i] ?? false; });
+  main.querySelectorAll("details").forEach((d, i) => { d.open = open[i] ?? d.open; });
   if (focused) document.getElementById(focused)?.focus();
 }
 
@@ -291,17 +291,18 @@ function showFreshness() {
 }
 
 function home(apps) {
-  const rows = apps.map((a) =>
-    el("tr", {},
-      el("td", {}, el("a", { href: `?app=${encodeURIComponent(a.id)}` }, a.name)),
-      ...[a.activeNow, a.users, a.events].map((n) => el("td", { class: "num" }, compact(n))),
-      el("td", { class: "num", "data-ago": a.lastEventAt ?? undefined }, a.lastEventAt ? ago(a.lastEventAt) : "Never")));
   const head = ["App", "Active now", "Users, 7 days", "Events, 7 days", "Last event"];
+  const rows = apps.map((a) =>
+    el("tr", { role: "row" },
+      el("td", { role: "cell" }, el("a", { href: `?app=${encodeURIComponent(a.id)}` }, a.name)),
+      ...[a.activeNow, a.users, a.events].map((n, i) => el("td", { class: "num", role: "cell", "data-label": head[i + 1] }, compact(n))),
+      el("td", { class: "num", role: "cell", "data-label": head[4], "data-ago": a.lastEventAt ?? undefined }, a.lastEventAt ? ago(a.lastEventAt) : "Never")));
   return [
     el("div", { class: "filters" }, el("h1", {}, "All apps"), addButton("home-add")),
-    el("section", { class: "card scroll" }, el("table", {},
-      el("thead", {}, el("tr", {}, ...head.map((h, i) => el("th", { scope: "col", class: i ? "num" : "" }, h)))),
-      el("tbody", {}, ...rows))),
+    // A wide window shows each row as a card, which would otherwise stop it from being a table to a screen reader.
+    el("section", { class: "card scroll apps" }, el("table", { role: "table" },
+      el("thead", { role: "rowgroup" }, el("tr", { role: "row" }, ...head.map((h, i) => el("th", { scope: "col", role: "columnheader", class: i ? "num" : "" }, h)))),
+      el("tbody", { role: "rowgroup" }, ...rows))),
   ];
 }
 
@@ -339,8 +340,8 @@ function product(known, data, live, screens) {
       tile("Sessions", current.sessions, previous.sessions, range),
       tile("Page and screen views", current.views, previous.views, range),
       tile("Events", current.events, previous.events, range)),
-    ...(!partOf(known) && known.parts.length > 1 ? [comparison(known, data.parts)] : []),
     el("div", { class: "charts" },
+      ...(!partOf(known) && known.parts.length > 1 ? [comparison(known, data.parts)] : []),
       lineChart("Active users", "Users", points("users")),
       lineChart("Page and screen views", "Views", points("views"))),
     ...(screens.length > 0 ? [screenCards(known, screens, PLATFORMS, refresh)] : []),
@@ -353,13 +354,15 @@ function comparison(app, parts) {
   const none = { users: 0, sessions: 0, views: 0, events: 0 };
   const rows = inOrder(app.parts).map(({ id }) => ({ ...none, ...parts.find((p) => p.id === id), id })).sort((a, b) => b.users - a.users);
   const top = Math.max(1, ...rows.map((r) => r.users));
-  return el("section", { class: "card bars comparison" }, el("h2", {}, "Users by application"),
+  const card = el("section", { class: "card bars comparison" }, el("h2", {}, "Users by application"),
     el("div", { class: "scroll" }, el("table", {},
       el("thead", {}, el("tr", {}, el("th", { scope: "col" }, "Application"), ...["Users", "Sessions", "Views", "Events"].map((h) => el("th", { scope: "col", class: "num" }, h)))),
       el("tbody", {}, ...rows.map((r) => el("tr", {},
         el("td", {}, el("a", { href: address({ part: r.id }), onclick: (e) => follow(e, { part: r.id }) }, applicationName(r.id)), el("progress", { max: top, value: r.users, "aria-hidden": "true" })),
         ...[r.users, r.sessions, r.views, r.events].map((n) => el("td", { class: "num" }, compact(n)))))))),
     el("p", { class: "muted" }, "Someone who uses two of these counts in both."));
+  card.key = "comparison";
+  return card;
 }
 
 function tile(label, value, before, range) {
