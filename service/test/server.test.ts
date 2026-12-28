@@ -186,3 +186,36 @@ test("without a camera, pictures are only added by hand", async (t) => {
   const headers = { Cookie: await signIn(base) };
   assert.equal((await fetch(`${base}/api/picture?app=site&platform=web&layout=phone&page=/`, { method: "POST", headers })).status, 404);
 });
+
+test("a project sends its own pictures with the picture key, not the write key", async (t) => {
+  const stored: unknown[] = [];
+  const store: Store = {
+    insert: async (_, rows) => void stored.push(...(rows as Record<string, unknown>[]).map(({ app_id, page, platform, layout }) => [app_id, page, platform, layout])),
+    query: async () => [],
+  };
+  const base = await serve(t, store);
+  const apps = (await (await fetch(`${base}/api/apps`, { headers: { Cookie: await signIn(base) } })).json()) as { id: string; pictureKey: string }[];
+  const [site, ios] = apps.map((a) => a.pictureKey);
+  assert.notEqual(site, ios);
+  const jpeg = new Uint8Array([0xff, 0xd8, 0xff, 0xe0]);
+  const put = async (query: string, key = site, body: string | Uint8Array = jpeg) =>
+    (await fetch(`${base}/v1/pictures?${query}`, { method: "PUT", body, headers: { Authorization: `Bearer ${key}` } })).status;
+
+  const home = "platform=web&layout=phone&page=%2Fhome";
+  assert.equal(await put(home), 200);
+  assert.equal(await put("platform=watchos&page=Trips", ios), 200);
+  assert.deepEqual(stored, [["site", "/home", "web", "phone"], ["ios", "Trips", "watchos", ""]]);
+
+  // The write key is in every page, so it must not open this.
+  assert.equal(await put(home, "lw_site_key"), 401);
+  assert.equal((await fetch(`${base}/v1/pictures?${home}`, { method: "PUT", body: jpeg })).status, 401);
+  assert.equal((await fetch(`${base}/v1/pictures`)).status, 401);
+  // What would be stored but never shown.
+  assert.equal(await put("platform=web&page=%2Fhome"), 400);
+  assert.equal(await put("platform=ios&layout=desktop&page=Trips", ios), 400);
+  assert.equal(await put("platform=macos&layout=desktop&page=Trips", ios), 400);
+  assert.equal(await put("platform=web&layout=phone"), 400);
+  assert.equal(await put(home, site, "<svg/>"), 415);
+  assert.equal(await put(home, site, new Uint8Array(2 * 1024 * 1024 + 1)), 413);
+  assert.equal(stored.length, 2);
+});

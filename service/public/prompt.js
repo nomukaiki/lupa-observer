@@ -3,8 +3,57 @@
 
 const REPOSITORY = "https://github.com/nomukaiki/lupa-observer";
 
-/** `clicks`: also record where people click, for the heatmaps. */
-export function setupPrompt({ name, writeKey, origins }, endpoint, clicks = false) {
+/** Only the part about screenshots, for a project that has Lupa already. */
+export function screenshotPrompt(app, endpoint) {
+  return `Send Lupa, our own usage analytics, pictures of this project's screens, taken on this computer with made-up data. The project is called "${app.name}" in Lupa.
+
+Do all of the steps below without asking me about each one. Work on a branch and open a pull request if this project uses them. Do not deploy or release anything.
+
+${screenshots(app, endpoint)}
+- Then tell me: which pictures you sent, which screens still have none and why, and the command that takes them again.
+`;
+}
+
+function screenshots({ camera, pictureKey }, endpoint) {
+  return `Lupa shows a picture of every page and screen beside its numbers, with the clicks drawn on it. ${camera
+    ? "It takes the pictures of public website pages by itself, as a visitor who is not signed in, so leave those out. It cannot see pages behind a sign-in, addresses with a private code in them, or apps: take those here."
+    : "It cannot take them by itself for this project, so take them here."}
+
+**The key.** Sending pictures needs this picture key: ${pictureKey}
+
+- Unlike the write key it is a secret: whoever has it can replace the pictures. Keep it in the variable LUPA_PICTURE_KEY, in a local file that git ignores (check that it does). Never commit it, print it, or put it into the website or the app.
+
+**Which screens.** This lists every page and screen people saw in the last 90 days, with its platform, its layout, and when its picture was stored (null: it has none):
+
+curl --fail-with-body -H "Authorization: Bearer $LUPA_PICTURE_KEY" "${endpoint}/v1/pictures"
+
+- Lupa finds a picture by its exact page, platform and layout, so use them as listed. If the list is still short or empty, use the names in the code.
+- layout is phone, tablet or desktop for web, and phone or tablet for ios. Leave it out for macos, watchos, tvos and visionos.
+- "/invite/:code" stands for every address of that kind. Picture one with a made-up code, and send it under the name with the colon.
+
+**Taking them.**
+
+- Run the project on this computer only, with made-up data. Never use the live system, a copy of its data, or anyone's real account: everyone who can open Lupa sees these pictures. Use the seed data, fixtures or demo mode this project has. If it has none, add a small one that can never run in production.
+- Fill the screens as they look in everyday use, with invented names, places and drawings instead of real photos.
+- Lupa must not count this run: a local run must not start it, or it must not reach ${endpoint}.
+- Website: use Playwright, or what the project tests with. Sign in with a made-up local user and picture the full page, 1280 x 800 for desktop and an iPhone profile for phone. Wait until fonts, pictures and data are there.
+- Apple app: use the Simulator with a launch argument or UI test that opens each screen, then xcrun simctl io booted screenshot --type=jpeg trips.jpg
+- Save them as JPEG, at most 2 MB and 10,000 pixels high.
+- Look at every picture before sending it. Leave out any that is empty, still loading, an error, a sign-in form, or shows anything real.
+
+**Sending one.** It replaces the picture Lupa had. Write the name in the address with its special characters encoded, so /home becomes %2Fhome:
+
+curl --fail-with-body -X PUT -H "Authorization: Bearer $LUPA_PICTURE_KEY" -H "Content-Type: image/jpeg" --data-binary @home.phone.jpg "${endpoint}/v1/pictures?platform=web&layout=phone&page=%2Fhome"
+
+**Keeping it.**
+
+- Put all of this into one script in the project, with taking and sending as separate steps, so that it can run again when the screens change. Keep the pictures themselves out of git.
+- Say in CLAUDE.md or AGENTS.md how to run it, that it only ever uses made-up data, and that it should run again after a change to how a screen looks.`;
+}
+
+/** `clicks`: also record where people click, for the heatmaps. `pictures`: also take screenshots with made-up data and send them. */
+export function setupPrompt(app, endpoint, { clicks = false, pictures = false } = {}) {
+  const { name, writeKey, origins } = app;
   const tag = (extra = "") => `<script defer src="${endpoint}/lupa.js" data-write-key="${writeKey}"${clicks ? " data-clicks" : ""}${extra}></script>`;
   const only = origins.length > 0
     ? `Lupa accepts website events for this key only from ${origins.join(", ")}. If the site is also served from another address, tell me: that address has to be added to Lupa's settings. From localhost they are refused, which is fine.`
@@ -81,10 +130,10 @@ ${clicks
 
 Add a short "Lupa analytics" section to CLAUDE.md or AGENTS.md, whichever is here (or create the one you read yourself), so that later changes do not lose the tracking. Say where Lupa is started, that each new page or screen needs a fixed name and each important new action a track() call, that names must not change, what must never be sent, that a security policy has to keep allowing ${endpoint}, and that the privacy texts have to match.
 
-## 8. Check and report
+${pictures ? `## 8. Screenshots with made-up data\n\n${screenshots(app, endpoint)}\n\n` : ""}## ${pictures ? 9 : 8}. Check and report
 
 - Run the project's build and tests. For a website, also check that the built pages hold the script tag. Do not send made-up events to Lupa: they would count as real use.
 - Work on a branch and open a pull request if this project uses them. Do not deploy or release anything.
-- Then tell me: which websites and apps now have Lupa, the names of the screens and actions, what you changed in the privacy texts, and what is left for me to do. Once it is live, events show up at ${endpoint} within seconds.
+- Then tell me: which websites and apps now have Lupa, the names of the screens and actions, what you changed in the privacy texts, ${pictures ? "which pictures you sent and which screens still have none, " : ""}and what is left for me to do. Once it is live, events show up at ${endpoint} within seconds.
 `;
 }

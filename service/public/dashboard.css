@@ -188,6 +188,7 @@ tbody tr + tr > * { border-top: 1px solid var(--grid); }
 .setup-dialog > .scroll { background: none; }
 .prompt > p:first-child { margin-top: 0; }
 .message .prompt > p:first-child { margin-top: 8px; }
+.prompt label { display: block; margin-top: 6px; }
 .prompt input { min-height: 0; vertical-align: -2px; }
 .prompt .copy { display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: center; margin-top: 14px; }
 .prompt pre { max-height: 45vh; margin: 8px 0 0; overflow-y: auto; font-size: 12px; }

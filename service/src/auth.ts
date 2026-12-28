@@ -36,6 +36,15 @@ export class Sessions {
   }
 }
 
+/**
+ * What an app's project needs to send Lupa pictures of its screens. The write key will not do:
+ * it is in every page and app, so anyone could replace the pictures. Made from the session key,
+ * so there is nothing more to set up or store, and a new session key replaces it.
+ */
+export function pictureKey(sessionKey: string, app: { id: string; writeKey: string }): string {
+  return `lp_${createHmac("sha256", sessionKey).update(`pictures ${app.id} ${app.writeKey}`).digest("hex").slice(0, 48)}`;
+}
+
 /** One shared password, with a limit on wrong guesses. */
 export class PasswordCheck {
   private readonly password: string;
