@@ -69,6 +69,14 @@ message Event {
   string referrer = 9;
   Utm utm = 10;
   google.protobuf.Struct properties = 11;
+  // The window as a page or screen was shown.
+  Size window = 12;
+}
+
+// In CSS pixels on the web and points on Apple platforms.
+message Size {
+  uint32 width = 1;
+  uint32 height = 2;
 }
 
 message Utm {
@@ -85,4 +93,6 @@ message Tap {
   // Parts of the page's width and height, from 0 to 1.
   double x = 4;
   double y = 5;
+  // The window it was in.
+  Size window = 6;
 }

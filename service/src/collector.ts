@@ -191,9 +191,10 @@ function toBody(request: CollectRequest): Json {
         page: event.page,
         referrer: event.referrer,
         utm: event.utm,
+        window: event.window,
         properties: event.properties,
       })),
-      ...request.taps.map((tap) => ({ id: tap.id, type: "tap", timestamp: iso(tap.timestamp), page: tap.page, x: tap.x, y: tap.y })),
+      ...request.taps.map((tap) => ({ id: tap.id, type: "tap", timestamp: iso(tap.timestamp), page: tap.page, x: tap.x, y: tap.y, window: tap.window })),
     ],
   };
 }

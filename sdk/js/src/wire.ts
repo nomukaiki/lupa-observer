@@ -1,7 +1,7 @@
 // Writes proto/lupa/v1/collector.proto by hand, because a protobuf library would
 // make a 3 KB script several times larger. The numbers are the fields' numbers
 // there. The tests read the result with the code generated from it.
-import type { Event, Tap } from "./client.ts";
+import type { Event, Size, Tap } from "./client.ts";
 
 type Bytes = number[];
 
@@ -27,6 +27,7 @@ export function encodeBatch(writeKey: string, appVersion: string | undefined, sd
         text(tap, 3, event.page);
         double(tap, 4, event.x);
         double(tap, 5, event.y);
+        size(tap, 6, event.window);
       });
     } else {
       message(out, 4, (item) => {
@@ -48,10 +49,20 @@ export function encodeBatch(writeKey: string, appVersion: string | undefined, sd
           });
         }
         properties(item, 11, event.properties);
+        size(item, 12, event.window);
       });
     }
   }
   return new Uint8Array(out);
+}
+
+/** Undefined for events that an earlier version left in the browser. */
+function size(out: Bytes, field: number, value: Size | undefined): void {
+  if (!value) return;
+  message(out, field, (size) => {
+    number(size, 1, value.width);
+    number(size, 2, value.height);
+  });
 }
 
 /** A google.protobuf.Struct. */

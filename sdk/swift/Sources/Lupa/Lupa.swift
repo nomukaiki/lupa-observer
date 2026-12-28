@@ -52,11 +52,20 @@ public enum Lupa {
 
     /// Records that a screen was shown. In SwiftUI, use `.lupaScreen("Trips")`.
     public static func screen(_ name: String, _ properties: [String: any LupaValue] = [:]) {
-        engine?.screen(name, properties: properties)
+        engine?.screen(name, window: window, properties: properties)
     }
 
-    static func appeared(_ name: String, id: UUID) { engine?.screen(name, id: id) }
+    static func appeared(_ name: String, id: UUID) { engine?.screen(name, id: id, window: window) }
     static func disappeared(id: UUID) { engine?.screenClosed(id: id) }
+
+    /// Only where a screen has several layouts.
+    private static var window: Size? {
+        #if os(iOS)
+        Size.frontWindow
+        #else
+        nil
+        #endif
+    }
 
     /// Ties this device to a signed-in person, so that their iPhone, Watch, Mac
     /// and web use count as one. Give an internal id, never an email address or a name.

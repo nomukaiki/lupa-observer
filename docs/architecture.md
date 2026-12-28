@@ -136,7 +136,8 @@ With `data-clicks` or `recordsTaps`, the SDKs also send a `Tap` with an id, a ti
 
 - **Off unless asked for**, because it is one more thing for an app's privacy policy to mention.
 - **No person, session or minute.** Taps have a table of their own, `taps`, with only the hour. In order, the taps on a number pad would spell out a PIN. They are deleted after 100 days.
-- **As exact as the layouts are alike.** Parts of the page fit any size of phone well. On a computer, a page with a centred column spreads a click a little across window widths, and a page that grows moves the older clicks.
+- **By the size of the window.** `window` says how large it was, in CSS pixels or points. `service/src/layouts.ts` turns the width into the layout, so a narrow window on a computer counts as a phone. Within phones (small, standard, large) and computers (standard, wide) each size has its own heatmap, once at least two sizes have 20 clicks on that page. The camera then also pictures those sizes, and the card shows only the clicks of the size it pictures. An SDK that does not send `window` leaves the layout to the kind of device.
+- **As exact as the pages are alike.** With all sizes together, a page with a centred column spreads a click a little across window widths, and a page that grows moves the older clicks.
 
 ## Privacy
 

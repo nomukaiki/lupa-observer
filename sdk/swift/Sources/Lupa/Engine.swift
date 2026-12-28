@@ -77,12 +77,12 @@ final class Engine: @unchecked Sendable {
     }
 
     /// Records a screen view and makes it the one that taps and events belong to.
-    func screen(_ name: String, id: UUID? = nil, properties: [String: any LupaValue] = [:]) {
+    func screen(_ name: String, id: UUID? = nil, window: Size? = nil, properties: [String: any LupaValue] = [:]) {
         let time = now()
         queue.async { [self] in
             screens.removeAll { $0.id == id }
             screens.append((id, name))
-            append(type: .screen, name: "screen_view", page: name, properties: properties, time: time)
+            append(type: .screen, name: "screen_view", page: name, window: window, properties: properties, time: time)
         }
     }
 
@@ -90,12 +90,12 @@ final class Engine: @unchecked Sendable {
         queue.async { [self] in screens.removeAll { $0.id == id } }
     }
 
-    /// Where on the front screen, from 0 to 1.
-    func tap(x: Double, y: Double) {
+    /// Where on the front screen, from 0 to 1, and the size of its window.
+    func tap(x: Double, y: Double, window: Size) {
         let time = now()
         queue.async { [self] in
             guard isEnabled, let page = screens.last?.name, (0...1).contains(x), (0...1).contains(y) else { return }
-            enqueue(Tap(id: UUID().uuidString.lowercased(), timestamp: Self.timestamp(time), page: page, x: x, y: y))
+            enqueue(Tap(id: UUID().uuidString.lowercased(), timestamp: Self.timestamp(time), page: page, x: x, y: y, window: window))
         }
     }
 
@@ -145,7 +145,7 @@ final class Engine: @unchecked Sendable {
         defaults.object(forKey: Key.consent) as? Bool ?? !requiresConsent
     }
 
-    private func append(type: Event.Kind, name: String, page: String?, properties: [String: any LupaValue], time: Date) {
+    private func append(type: Event.Kind, name: String, page: String?, window: Size? = nil, properties: [String: any LupaValue], time: Date) {
         guard isEnabled, !name.isEmpty else { return }
         let event = Event(
             id: UUID().uuidString.lowercased(),
@@ -156,6 +156,7 @@ final class Engine: @unchecked Sendable {
             userID: defaults.string(forKey: Key.userID),
             sessionID: sessionID(at: time),
             page: page ?? screens.last?.name,
+            window: window,
             properties: properties.mapValues(AnyValue.init)
         )
         enqueue(event)

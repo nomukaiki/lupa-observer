@@ -1,4 +1,5 @@
 import type { AppConfig } from "./config.ts";
+import { layoutOf } from "./layouts.ts";
 import { parseUserAgent } from "./useragent.ts";
 
 export const MAX_BODY_BYTES = 512 * 1024;
@@ -38,6 +39,8 @@ export interface EventRow {
   locale: string;
   sdk_name: string;
   sdk_version: string;
+  window_width: number;
+  window_height: number;
   properties: Record<string, string>;
 }
 
@@ -51,6 +54,8 @@ export interface TapRow {
   hour: string;
   x: number;
   y: number;
+  window_width: number;
+  window_height: number;
   event_id: string;
 }
 
@@ -95,16 +100,18 @@ function toTap(event: Json, context: Json, offset: number, info: RequestInfo): T
   if (!id || !page || !isPart(x) || !isPart(y) || !time) return null;
   const platform = text(context.platform, 32) || "unknown";
   const device = platform === "web" ? parseUserAgent(info.userAgent).device : text(context.device, 64);
+  const window = windowSize(event.window);
   time.setUTCMinutes(0, 0, 0);
   return {
     workspace_id: info.workspace,
     app_id: info.app.id,
     platform,
-    layout: layoutOf(platform, device),
+    layout: layoutOf(platform, device, window.window_width),
     page,
     hour: time.toISOString().slice(0, 19).replace("T", " "),
     x,
     y,
+    ...window,
     event_id: id,
   };
 }
@@ -113,11 +120,11 @@ function isPart(value: unknown): value is number {
   return typeof value === "number" && value >= 0 && value <= 1;
 }
 
-/** Which of a page's shapes someone saw. queries.ts says the same in SQL, for the events. */
-function layoutOf(platform: string, device: string): string {
-  if (platform === "web") return device === "Phone" ? "phone" : device === "Tablet" ? "tablet" : "desktop";
-  if (platform === "ios") return device.startsWith("iPad") ? "tablet" : "phone";
-  return "";
+/** Zeros when it is missing or makes no sense: older SDKs do not send it, and the event still counts. */
+function windowSize(value: unknown): { window_width: number; window_height: number } {
+  const { width, height } = object(value);
+  const isSize = (n: unknown): n is number => Number.isInteger(n) && (n as number) > 0 && (n as number) <= 0xffff;
+  return isSize(width) && isSize(height) ? { window_width: width, window_height: height } : { window_width: 0, window_height: 0 };
 }
 
 /** When it happened by our clock, or null when that is unknown or too long ago. */
@@ -166,6 +173,7 @@ function toRow(event: Json, context: Json, offset: number, info: RequestInfo): E
     locale: text(context.locale, 35),
     sdk_name: text(context.sdk_name, 32),
     sdk_version: text(context.sdk_version, 32),
+    ...windowSize(event.window),
     properties: properties(event.properties),
   };
 }

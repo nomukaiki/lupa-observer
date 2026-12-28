@@ -61,6 +61,8 @@ private func read(_ data: Data, _ names: [Int: String]) -> [String: Any] {
     return result
 }
 
+private let phone = Size(width: 393, height: 852)
+
 private func readBatch(_ data: Data) -> [String: Any] {
     var batch: [String: Any] = [:], events: [[String: Any]] = [], taps: [[String: Any]] = []
     for (number, value) in fields(data) {
@@ -70,11 +72,11 @@ private func readBatch(_ data: Data) -> [String: Any] {
         case 2: batch["sent_at"] = readTime(value)
         case 3: batch["context"] = read(value, [1: "platform", 2: "app_version", 3: "os", 4: "os_version", 5: "device", 6: "locale", 7: "sdk_name", 8: "sdk_version"])
         case 4:
-            var event = read(value, [1: "id", 2: "type", 3: "name", 4: "timestamp", 5: "anonymous_id", 6: "user_id", 7: "session_id", 8: "page", 11: "properties"])
+            var event = read(value, [1: "id", 2: "type", 3: "name", 4: "timestamp", 5: "anonymous_id", 6: "user_id", 7: "session_id", 8: "page", 11: "properties", 12: "window"])
             event["type"] = ["", "track", "page", "screen", "identify"][Int(event["type"] as? UInt64 ?? 0)]
             events.append(event)
         default:
-            var tap = read(value, [1: "id", 2: "timestamp", 3: "page", 4: "x", 5: "y"])
+            var tap = read(value, [1: "id", 2: "timestamp", 3: "page", 4: "x", 5: "y", 6: "window"])
             tap["type"] = "tap"
             taps.append(tap)
         }
@@ -272,26 +274,26 @@ private extension Engine {
     let server = FakeServer(), device = Device()
     let engine = device.launch(server)
     let trips = UUID(), sheet = UUID()
-    engine.tap(x: 0.1, y: 0.1) // No screen has a name yet.
-    engine.screen("Trips", id: trips)
-    engine.screen("Add trip", id: sheet)
-    engine.tap(x: 0.5, y: 0.25)
+    engine.tap(x: 0.1, y: 0.1, window: phone) // No screen has a name yet.
+    engine.screen("Trips", id: trips, window: phone)
+    engine.screen("Add trip", id: sheet, window: phone)
+    engine.tap(x: 0.5, y: 0.25, window: phone)
     engine.screenClosed(id: sheet)
-    engine.tap(x: 0.5, y: 0.75)
-    engine.tap(x: 1.5, y: 0.5)
+    engine.tap(x: 0.5, y: 0.75, window: phone)
+    engine.tap(x: 1.5, y: 0.5, window: phone)
     await engine.flushed()
 
     let taps = server.events.filter { $0["type"] as? String == "tap" }
     #expect(taps.map { $0["page"] as? String } == ["Add trip", "Trips"])
     #expect(taps.map { $0["y"] as? Double } == [0.25, 0.75])
-    #expect(try Set(#require(taps.first).keys) == ["id", "type", "timestamp", "page", "x", "y"])
+    #expect(try Set(#require(taps.first).keys) == ["id", "type", "timestamp", "page", "x", "y", "window"])
 }
 
 @Test func tapsNeedConsentToo() async {
     let server = FakeServer(), device = Device()
     let engine = device.launch(server, requiresConsent: true)
     engine.screen("Trips")
-    engine.tap(x: 0.5, y: 0.5)
+    engine.tap(x: 0.5, y: 0.5, window: phone)
     await engine.flushed()
     #expect(server.batches.isEmpty)
 }
@@ -299,9 +301,9 @@ private extension Engine {
 @Test func writesWhatTheContractSays() throws {
     let time = #""timestamp":"2027-01-15T08:00:00.250Z""#
     let events = [
-        #"{"id":"e-1","type":"screen","name":"screen_view",\#(time),"anonymous_id":"anon","user_id":"user-7","session_id":"s","page":"Trips","properties":{}}"#,
+        #"{"id":"e-1","type":"screen","name":"screen_view",\#(time),"anonymous_id":"anon","user_id":"user-7","session_id":"s","page":"Trips","window":{"width":393,"height":852},"properties":{}}"#,
         #"{"id":"e-2","type":"track","name":"trip_added",\#(time),"anonymous_id":"anon","session_id":"s","properties":{"stops":300,"from":"São Bento 🚆","km":1.5,"direct":true,"none":""}}"#,
-        #"{"id":"t-1","type":"tap",\#(time),"page":"Trips","x":0,"y":0.75}"#,
+        #"{"id":"t-1","type":"tap",\#(time),"page":"Trips","x":0,"y":0.75,"window":{"width":393,"height":852}}"#,
         #"{"id":"e-3","type":"identify","name":"identify",\#(time),"anonymous_id":"anon","user_id":"user-7","session_id":"s","properties":{}}"#,
     ]
     var context = Context(platform: "ios", appVersion: "1.2", os: "iOS", osVersion: "18.1", device: "iPhone17,1", locale: "en-GB")
