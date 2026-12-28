@@ -1,6 +1,7 @@
 import type { Params, Store } from "./clickhouse.ts";
 import { APPLICATION, applicationOf } from "./applications.ts";
 import type { AppConfig } from "./config.ts";
+import { LAYOUT, pictureLayout, SIZE, WIDTHS } from "./layouts.ts";
 import { listPictures } from "./pictures.ts";
 
 export const RANGES = { "24h": 1, "7d": 7, "30d": 30, "90d": 90 } as const;
@@ -85,8 +86,12 @@ export interface Screen {
   leftOut: boolean;
   clicks: number;
   /** Where the clicks were: [x, y, how many], x in HEAT_COLUMNS and y in HEAT_ROWS parts. */
-  heat: [number, number, number][];
+  heat: Spot[];
+  /** The same by the size of the window, where at least two sizes have enough clicks. */
+  sizes: { size: string; clicks: number; heat: Spot[]; picture: number | null; leftOut: boolean }[];
 }
+
+type Spot = [number, number, number];
 
 /** What each breakdown groups by, and which events it counts. */
 const DIMENSIONS = {
@@ -109,11 +114,9 @@ const HEAT_COLUMNS = 200;
 const HEAT_ROWS = 2000;
 const HEAT_SPOTS = 1000;
 
-/** The same as layoutOf in ingest.ts. */
-const LAYOUT = `multiIf(
-  platform = 'web', multiIf(device = 'Phone', 'phone', device = 'Tablet', 'tablet', 'desktop'),
-  platform = 'ios', if(startsWith(device, 'iPad'), 'tablet', 'phone'),
-  '')`;
+/** Below this a size shows chance more than habit, so it has no heatmap of its own. */
+const MIN_SIZE_CLICKS = 20;
+const SIZES = ["small", "standard", "large", "wide"];
 
 /**
  * Events with a `person`: the user id where the app gave one, also for what the
@@ -236,10 +239,15 @@ export async function screens(store: Store, filter: Filter): Promise<Screen[]> {
     store.query<Row & Place>(
       `WITH ${PEOPLE}, ${top},
        placed AS (
-         SELECT platform, ${LAYOUT} AS layout, person, event_type, event_name,
+         -- Only page and screen events say how large the window is.
+         SELECT platform, person, event_type, event_name,
                 if(page != '', page, anyLastIf(page, event_type IN ('page', 'screen')) OVER (
                   PARTITION BY platform, anonymous_id, session_id ORDER BY event_time
-                  ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW)) AS shown
+                  ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW)) AS shown,
+                anyLastIf(${LAYOUT}, event_type IN ('page', 'screen')) OVER (
+                  PARTITION BY platform, anonymous_id, session_id ORDER BY event_time
+                  ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) AS last_layout,
+                if(last_layout != '', last_layout, ${LAYOUT}) AS layout
          FROM e WHERE event_time >= ${since}
        )
        SELECT shown AS page, platform, layout, event_name AS name, uniqExact(person) AS users, count() AS events
@@ -248,38 +256,61 @@ export async function screens(store: Store, filter: Filter): Promise<Screen[]> {
        LIMIT ${TOP_ACTIONS} BY shown, platform, layout`,
       params,
     ),
-    store.query<Place & { cx: number; cy: number; n: number; total: number }>(
+    store.query<Place & { size: string; cx: number; cy: number; n: number; total: number }>(
       `WITH ${PEOPLE}, ${top}
-       SELECT page, platform, layout,
+       SELECT page, platform, layout, ${SIZE} AS size,
               least(toUInt16(x * ${HEAT_COLUMNS}), ${HEAT_COLUMNS - 1}) AS cx, least(toUInt16(y * ${HEAT_ROWS}), ${HEAT_ROWS - 1}) AS cy,
-              count() AS n, sum(count()) OVER (PARTITION BY page, platform, layout) AS total
+              count() AS n, sum(count()) OVER (PARTITION BY page, platform, layout, size) AS total
        FROM taps FINAL
        WHERE workspace_id = {workspace:String} AND app_id = {app:String} AND hour >= ${since}
          AND (page, platform, layout) IN (SELECT page, platform, layout FROM top)
-       GROUP BY page, platform, layout, cx, cy
-       ORDER BY n DESC, cy, cx LIMIT ${HEAT_SPOTS} BY page, platform, layout`,
+       GROUP BY page, platform, layout, size, cx, cy
+       ORDER BY n DESC, cy, cx LIMIT ${HEAT_SPOTS} BY page, platform, layout, size`,
       params,
     ),
     listPictures(store, filter.workspace, filter.app),
   ]);
   const same = (a: Place) => (b: Place) => a.page === b.page && a.platform === b.platform && a.layout === b.layout;
   return found.map((screen) => {
-    const stored = pictures.find(same(screen));
+    const pictured = (layout: string) => {
+      const stored = pictures.find(same({ ...screen, layout }));
+      return { picture: stored?.bytes ? stored.version : null, leftOut: stored?.bytes === 0 };
+    };
+    const here = spots.filter(same(screen));
+    const sizes = ["", ...SIZES].flatMap((size) => {
+      const heat = here.filter((spot) => spot.size === size);
+      return heat.length > 0 ? [{ size, clicks: heat[0]!.total, heat: heat.map(({ cx, cy, n }): Spot => [cx, cy, n]) }] : [];
+    });
+    const enough = sizes.filter(({ size, clicks }) => size !== "" && clicks >= MIN_SIZE_CLICKS);
     return {
       ...screen,
-      clicks: spots.find(same(screen))?.total ?? 0,
-      heat: spots.filter(same(screen)).map(({ cx, cy, n }) => [cx, cy, n]),
+      clicks: sizes.reduce((sum, { clicks }) => sum + clicks, 0),
+      heat: together(sizes.map(({ heat }) => heat)),
+      sizes: enough.length > 1 ? enough.map((s) => ({ ...s, ...pictured(pictureLayout(screen.layout, s.size)) })) : [],
       actions: actions.filter(same(screen)).map(({ name, users, events }) => ({ name, users, events })),
-      picture: stored?.bytes ? stored.version : null,
-      leftOut: stored?.bytes === 0,
+      ...pictured(screen.layout),
     };
   });
+}
+
+/** One heatmap out of several, the busiest places first. */
+function together(heats: Spot[][]): Spot[] {
+  if (heats.length < 2) return heats[0] ?? [];
+  const sums = new Map<number, Spot>();
+  for (const [x, y, n] of heats.flat()) {
+    const spot = sums.get(y * HEAT_COLUMNS + x);
+    if (spot) spot[2] += n;
+    else sums.set(y * HEAT_COLUMNS + x, [x, y, n]);
+  }
+  return [...sums.values()].sort((a, b) => b[2] - a[2]).slice(0, HEAT_SPOTS);
 }
 
 export interface PictureState {
   page: string;
   platform: string;
   layout: string;
+  /** How wide the window should be for the picture, in CSS pixels or points; null where the platform has one shape only. */
+  width: number | null;
   views: number;
   /** When its picture was stored; null without one. */
   picture: string | null;
@@ -287,8 +318,8 @@ export interface PictureState {
 
 /** Every screen shown in the last 90 days, for a project that takes the pictures itself. */
 export async function pictureStates(store: Store, workspace: string, app: string): Promise<PictureState[]> {
-  const [found, pictures] = await Promise.all([
-    store.query<Omit<PictureState, "picture">>(
+  const [found, sizes, pictures] = await Promise.all([
+    store.query<Omit<PictureState, "picture" | "width">>(
       `SELECT page, platform, ${LAYOUT} AS layout, count() AS views
        FROM events FINAL
        WHERE workspace_id = {workspace:String} AND app_id = {app:String} AND event_time >= now() - INTERVAL 90 DAY
@@ -296,11 +327,23 @@ export async function pictureStates(store: Store, workspace: string, app: string
        GROUP BY page, platform, layout ORDER BY views DESC, page, platform, layout LIMIT 500`,
       { workspace, app },
     ),
+    store.query<Place & { sizes: string[] }>(
+      `SELECT page, platform, layout, groupArray(size) AS sizes FROM (
+         SELECT page, platform, layout, ${SIZE} AS size FROM taps FINAL
+         WHERE workspace_id = {workspace:String} AND app_id = {app:String} AND hour >= now() - INTERVAL 90 DAY AND size != ''
+         GROUP BY page, platform, layout, size HAVING count() >= ${MIN_SIZE_CLICKS}
+       ) GROUP BY page, platform, layout HAVING count() > 1`,
+      { workspace, app },
+    ),
     listPictures(store, workspace, app),
   ]);
-  return found.map((screen) => {
+  const wanted = found.flatMap((screen) => {
+    const split = sizes.find((s) => s.page === screen.page && s.platform === screen.platform && s.layout === screen.layout)?.sizes ?? [];
+    return [screen, ...split.filter((size) => size !== "standard").map((size) => ({ ...screen, layout: pictureLayout(screen.layout, size) }))];
+  });
+  return wanted.map((screen) => {
     const stored = pictures.find((p) => p.bytes > 0 && p.page === screen.page && p.platform === screen.platform && p.layout === screen.layout);
-    return { ...screen, picture: stored ? new Date(stored.version).toISOString() : null };
+    return { ...screen, width: WIDTHS[screen.layout] ?? null, picture: stored ? new Date(stored.version).toISOString() : null };
   });
 }
 

@@ -147,7 +147,7 @@ describe("browser SDK", { concurrency: 4 }, () => {
     });
     assert.ok(Math.abs(Date.parse(timestamp) - Date.now()) < 20_000);
     assert.ok(Math.abs(Date.parse(state.batches[0]!.sent_at) - Date.now()) < 20_000);
-    assert.deepEqual(state.batches[0]!.context, { platform: "web", locale: "en-US", sdk_name: "lupa-web", sdk_version: "0.2.0" });
+    assert.deepEqual(state.batches[0]!.context, { platform: "web", locale: "en-US", sdk_name: "lupa-web", sdk_version: "0.3.0" });
   });
 
   test("what the script before this one left behind still goes out", async (t) => {
@@ -219,7 +219,7 @@ describe("browser SDK", { concurrency: 4 }, () => {
   });
 
   test("a click is sent as a place on the whole page, without the visitor", async (t) => {
-    const { page, base, seen } = await site(t, "data-clicks");
+    const { page, base, seen, events } = await site(t, "data-clicks");
     await page.setViewportSize({ width: 1000, height: 500 });
     await page.goto(`${base}/a`);
     await page.evaluate(() => {
@@ -233,7 +233,8 @@ describe("browser SDK", { concurrency: 4 }, () => {
     await page.evaluate(() => document.body.click());
     const taps = (await seen(3)).filter((e) => e.type === "tap");
     assert.deepEqual(taps.map(({ page, x, y }) => ({ page, x, y })), [{ page: "/a", x: 0.25, y: 0.65 }, { page: "/a", x: 0.5, y: 0.01 }]);
-    assert.deepEqual(Object.keys(taps[0]!).sort(), ["id", "page", "timestamp", "type", "x", "y"]);
+    assert.deepEqual(Object.keys(taps[0]!).sort(), ["id", "page", "timestamp", "type", "window", "x", "y"]);
+    for (const event of events()) assert.deepEqual(event.window, { width: 1000, height: 500 });
   });
 
   test("a click never gives away an address the site has not named", async (t) => {

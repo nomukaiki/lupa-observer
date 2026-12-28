@@ -37,12 +37,13 @@ function screenshots({ camera, pictureKey, types = [] }, endpoint) {
 
 - Unlike the write key it is a secret: whoever has it can replace the pictures. Keep it in the variable LUPA_PICTURE_KEY, in a local file that git ignores (check that it does). Never commit it, print it, or put it into the website or the app.
 
-**Which screens.** This lists every page and screen people saw in the last 90 days, with its platform, its layout, and when its picture was stored (null: it has none):
+**Which screens.** This lists every page and screen people saw in the last 90 days, with its platform, its layout, how wide its window should be, and when its picture was stored (null: it has none):
 
 curl --fail-with-body -H "Authorization: Bearer $LUPA_PICTURE_KEY" "${endpoint}/v1/pictures"
 
 - Lupa finds a picture by its exact page, platform and layout, so use them as listed. If the list is still short or empty, use the names in the code.
-- layout is ${[web && "phone, tablet or desktop for web", apple && "phone or tablet for ios"].filter(Boolean).join(", and ")}.${apple ? " Leave it out for macos, watchos, tvos and visionos." : ""}${web ? `
+- layout is ${[web && "phone, tablet or desktop for web", apple && "phone or tablet for ios"].filter(Boolean).join(", and ")}.${apple ? " Leave it out for macos, watchos, tvos and visionos." : ""}
+- Some screens are listed for more sizes, such as phone-large or desktop-wide. Take each at the width listed: in CSS pixels in a browser, or in points on the simulator that comes closest.${web ? `
 - "/invite/:code" stands for every address of that kind. Picture one with a made-up code, and send it under the name with the colon.` : ""}
 
 **Taking them.**

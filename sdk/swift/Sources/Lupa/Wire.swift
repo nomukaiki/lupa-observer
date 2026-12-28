@@ -28,6 +28,7 @@ enum Wire {
                     $0.text(3, event.page)
                     $0.double(4, event.x ?? 0)
                     $0.double(5, event.y ?? 0)
+                    $0.size(6, event.window)
                 }
             } else {
                 batch.message(4) {
@@ -40,6 +41,7 @@ enum Wire {
                     $0.text(7, event.sessionID)
                     $0.text(8, event.page)
                     $0.properties(11, event.properties ?? [:])
+                    $0.size(12, event.window)
                 }
             }
         }
@@ -63,9 +65,10 @@ enum Wire {
         let properties: [String: StoredValue]?
         let x: Double?
         let y: Double?
+        let window: Size?
 
         enum CodingKeys: String, CodingKey {
-            case id, type, name, timestamp, page, properties, x, y
+            case id, type, name, timestamp, page, properties, x, y, window
             case anonymousID = "anonymous_id"
             case userID = "user_id"
             case sessionID = "session_id"
@@ -118,6 +121,14 @@ enum Wire {
             message(field) {
                 $0.number(1, whole / 1000)
                 $0.number(2, whole % 1000 * 1_000_000)
+            }
+        }
+
+        mutating func size(_ field: UInt64, _ size: Size?) {
+            guard let size, size.width > 0, size.height > 0 else { return }
+            message(field) {
+                $0.number(1, UInt64(size.width))
+                $0.number(2, UInt64(size.height))
             }
         }
 

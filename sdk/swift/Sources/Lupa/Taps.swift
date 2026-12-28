@@ -42,9 +42,23 @@ final class Taps: NSObject, UIGestureRecognizerDelegate {
         // A phone held sideways shows another layout than the picture of the screen.
         if UIDevice.current.userInterfaceIdiom == .phone, size.width > size.height { return }
         let point = recognizer.location(in: recognizer.view)
-        engine.tap(x: point.x / size.width, y: point.y / size.height)
+        engine.tap(x: point.x / size.width, y: point.y / size.height, window: Size(size))
     }
 
     func gestureRecognizer(_: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith _: UIGestureRecognizer) -> Bool { true }
+}
+
+extension Size {
+    init(_ size: CGSize) { self.init(width: Int(size.width.rounded()), height: Int(size.height.rounded())) }
+
+    /// The app's front window, or nil off the main thread, where UIKit may not be asked.
+    static var frontWindow: Size? {
+        guard Thread.isMainThread else { return nil }
+        return MainActor.assumeIsolated {
+            let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+            let windows = (scenes.first { $0.activationState == .foregroundActive } ?? scenes.first)?.windows ?? []
+            return (windows.first(where: \.isKeyWindow) ?? windows.first).map { Size($0.bounds.size) }
+        }
+    }
 }
 #endif

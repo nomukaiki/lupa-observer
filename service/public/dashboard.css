@@ -135,6 +135,8 @@ button { cursor: pointer; }
 .enlarged .bar { display: flex; flex-wrap: wrap; gap: 8px 18px; align-items: center; padding: 12px 16px; border-bottom: 1px solid var(--border); }
 .enlarged .bar h2 { overflow-wrap: anywhere; }
 .enlarged .bar button { margin-left: auto; }
+.enlarged .sizes { display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: center; padding: 10px 16px; border-bottom: 1px solid var(--border); }
+.enlarged .sizes .note { margin: 0; }
 .enlarged input { min-height: 0; vertical-align: -2px; }
 .enlarged > .scroll { overflow: auto; padding: 16px; background: var(--page); }
 .enlarged .picture { max-width: fit-content; margin: 0 auto; }
