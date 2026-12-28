@@ -19,7 +19,7 @@ One service does all of it, except for [pictures of websites](#pictures-of-websi
 | Events follow a [protobuf contract](../proto/lupa/v1/collector.proto) and travel over [Connect](https://connectrpc.com/docs/protocol), not native gRPC | One typed contract for the service and every SDK, and CI refuses a change that would break copies already installed. Native gRPC needs HTTP/2 trailers all the way: Cloudflare Workers offer that only in a private beta, Cloud Run would need a port that speaks nothing but HTTP/2, and browsers cannot do it at all. The same `.proto` would serve it later |
 | The SDKs write protobuf by hand, in about 100 lines each | A library would take the web script from 3 KB to over 20, and give every Apple app a dependency. Tests read what they write with the generated code |
 | The dashboard's own `/api` and `/v1/pictures` stay HTTP with JSON and JPEG | The dashboard is served by the service it talks to, so the two cannot drift apart, and a project sends pictures with `curl` |
-| No Postgres yet: apps are a setting | A handful of our own apps does not need sign-up or an admin screen |
+| No Postgres yet: apps are a setting, or a row in ClickHouse when [added in the dashboard](#apps-added-in-the-dashboard) | A handful of our own apps does not need sign-up or an admin screen |
 | The applications of a product share one key, and are told apart when the data is read | Nothing changes in a website or an app, and a new division also counts for the past |
 | No queue in front of ClickHouse | A request is acknowledged only once ClickHouse has written it; until then the SDKs keep the events and send again |
 | The dashboard asks every few seconds whether anything is new, and holds no connection open | Cloud Run bills an open connection for as long as it lasts and cuts it at its time limit, and an event may reach another instance than the one a dashboard is connected to |
@@ -82,7 +82,7 @@ A batch over the limit gets 429 and nothing of it is stored. The SDKs keep it an
 
 ## New data on an open page
 
-An open dashboard asks `GET /api/changes` every 5 seconds. For each app that is a short text, made of how many events and taps the last two days have, when the last event was received, and when its pictures and its applications last changed. When it is another one than before, the page loads its numbers again. Dashboards that ask within 2 seconds of each other share one answer.
+An open dashboard asks `GET /api/changes` every 5 seconds. For each app that is a short text, made of how many events and taps the last two days have, when the last event was received, when its pictures and its applications last changed, and whether it was added here. When it is another one than before, the page loads its numbers again. Dashboards that ask within 2 seconds of each other share one answer.
 
 - **In place.** `morph.js` changes only what differs, so scroll position, focus, an open table, a chart reading and an open dialog stay as they are.
 - **At most a tenth of the time.** After a refresh the page waits 10 times as long as it took, so an app with constant traffic does not keep the small ClickHouse machine busy.
@@ -90,6 +90,18 @@ An open dashboard asks `GET /api/changes` every 5 seconds. For each app that is 
 - **When it stops working,** because the sign-in ran out or Lupa cannot be reached, the numbers stay and the top of the page says that they are old.
 - **Once a minute anyway,** since people stop being active without sending anything. That also brings in events from more than two days ago that have only now been sent.
 - **Not the Search view.** Its numbers are by the day, and load when it is opened.
+
+## Apps added in the dashboard
+
+`POST /api/apps` with a name and maybe a website stores a row in the table `apps` (`apps.ts`), with an id made from the name and a random write key. The apps in `LUPA_APPS` come first and stay as they are.
+
+- **Every instance knows it.** Before one answers that a key or an app is unknown, it reads the table, at most every 2 seconds. If the table cannot be read, the answer is 503 and not 401, because after a 401 the SDKs throw the events away.
+- **Never old data.** An id that already has events is not given out again.
+- **Limits and picture keys** need nothing more: both go by the app's id.
+- **Only public websites.** Lupa fetches the website itself, so the address must be `https` and a name from the public internet.
+- **No origin limit.** A website is often also served from `www.` or a web app's address, and events refused for that are lost. Write keys are public anyway.
+- **Google and Bing** still have to be told that Lupa may see the website ([infra/README.md](../infra/README.md#search-engines)).
+- **Not possible yet:** renaming or removing one, and changing its website.
 
 ## Applications
 

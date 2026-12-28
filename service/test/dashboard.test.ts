@@ -26,11 +26,11 @@ async function open(t: TestContext, address = "/?app=site") {
   t.after(() => assert.deepEqual(errors, []));
 
   /** What the server knows. `views` of the screens are by page, most used first. */
-  const state = { views: 10, other: 1, status: 200, wide: null as number | null, screens: [["/", 7], ["/about", 3]] as [string, number][], asked: [] as string[], parts: [] as string[], types: [] as string[], website: [] as string[], params: "" };
+  const state = { views: 10, other: 1, status: 200, wide: null as number | null, screens: [["/", 7], ["/about", 3]] as [string, number][], asked: [] as string[], parts: [] as string[], types: [] as string[], website: [] as string[], params: "", added: [] as string[], refuse: "" };
   const day = (n: number) => `2026-12-${String(n).padStart(2, "0")}`;
   const answers: Record<string, () => unknown> = {
     changes: () => ({ site: `events ${state.views}`, ios: `events ${state.other}` }),
-    apps: () => [["site", "Site", state.views], ["ios", "iOS app", state.other], ["none", "New app", 0]].map(([id, title, events]) => ({
+    apps: () => [["site", "Site", state.views], ["ios", "iOS app", state.other], ["none", "New app", 0], ...state.added.map((name) => [name.toLowerCase(), name, 0] as const)].map(([id, title, events]) => ({
       id, name: title, activeNow: events, users: events, events, lastEventAt: events ? 1_800_000_000 : null, site: null, writeKey: "lw_x", origins: [], camera: false,
       types: id === "ios" ? [] : state.types,
       parts: id === "ios" ? [] : [...new Set([...(id === "site" ? state.parts : []), ...state.types])].map((part) => ({ id: part, activeNow: 2, lastEventAt: id === "site" && state.parts.includes(part) ? 1_800_000_000 : null })),
@@ -57,6 +57,12 @@ async function open(t: TestContext, address = "/?app=site") {
     if (what === "applications" && route.request().method() === "PUT") {
       Object.assign(state, route.request().postDataJSON());
       state.parts = state.parts.flatMap((part) => (part === "ios" ? part : state.types.filter((type) => type.startsWith("web"))));
+    }
+    if (what === "apps" && route.request().method() === "POST") {
+      if (state.refuse) return route.fulfill({ status: 409, json: { error: state.refuse } });
+      const { name } = route.request().postDataJSON() as { name: string };
+      state.added.push(name);
+      return route.fulfill({ status: 201, json: { id: name.toLowerCase() } });
     }
     if (state.status !== 200) return route.fulfill({ status: state.status, json: { error: "Not now" } });
     if (what === "picture") {
@@ -308,6 +314,33 @@ describe("an open dashboard", { concurrency: 4 }, () => {
     await page.click("dialog button[type=submit]");
     await quiet();
     assert.equal(await page.locator("h1").textContent(), "Site", "an application that is gone gives way to the whole");
+  });
+
+  test("an app is added from the side list, while new data keeps coming in", async (t) => {
+    const { page, state, pass, quiet } = await open(t, "/?app=site&part=ios&tab=search");
+    await page.click("#nav-add");
+    const name = page.locator("#new-name");
+    await name.pressSequentially("Gar");
+    state.views = 20;
+    await pass(10);
+    await page.keyboard.type("den");
+    assert.equal(await name.inputValue(), "Garden", "a refresh leaves the text and the cursor alone");
+    await page.locator("#new-site").fill("garden.example");
+    state.refuse = "There is already an app called Garden";
+    await page.keyboard.press("Enter");
+    await quiet();
+    assert.equal(await page.locator("dialog [role=alert]").textContent(), "Not added: There is already an app called Garden.");
+    state.refuse = "";
+    await page.click("dialog button[type=submit]");
+    await quiet();
+    assert.equal(await page.locator("dialog").count(), 0);
+    assert.deepEqual(state.added, ["Garden"]);
+    assert.equal(await page.locator("nav [aria-current]").textContent(), "Garden");
+    assert.equal(await page.locator("main h2").first().textContent(), "Nothing from Garden yet");
+    assert.match(await page.locator("main .prompt code").textContent() ?? "", /It is called "Garden" in Lupa/);
+    await page.click("nav a >> nth=0");
+    await quiet();
+    assert.ok(await page.locator("#home-add").isVisible());
   });
 
   test("saying what an app without data consists of changes its prompt", async (t) => {

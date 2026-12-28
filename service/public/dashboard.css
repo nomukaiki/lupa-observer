@@ -66,7 +66,10 @@ nav a:hover { color: var(--ink); background: var(--hover); }
 nav a[aria-current] { color: var(--ink); background: var(--selected); font-weight: 600; }
 nav .open > a { color: var(--ink); font-weight: 600; }
 nav li ul { margin: 2px 0 6px 10px; padding: 0 0 0 8px; border-left: 1px solid var(--grid); }
-nav a:focus-visible { outline-offset: -2px; }
+nav .add-app { width: 100%; padding: 0 10px; border-color: transparent; background: none; color: var(--ink-2); text-align: left; white-space: nowrap; }
+nav .add-app::before { content: "+"; margin-right: 8px; }
+nav .add-app:hover { color: var(--ink); background: var(--hover); }
+nav a:focus-visible, nav .add-app:focus-visible { outline-offset: -2px; }
 nav .name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 nav .active { position: relative; display: flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 400; font-variant-numeric: tabular-nums; }
 nav .active::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--good); }
@@ -74,7 +77,7 @@ nav .active::before { content: ""; width: 7px; height: 7px; border-radius: 50%; 
   .layout { grid-template-columns: minmax(0, 1fr); gap: 16px; }
   nav { z-index: 1; margin: 0 -20px; overflow: auto hidden; scrollbar-width: none; background: var(--page); }
   nav ul { display: flex; gap: 4px; width: max-content; padding: 6px 10px; }
-  nav a { min-height: 40px; }
+  nav a, nav .add-app { min-height: 40px; }
   nav li { display: flex; }
   nav li ul { margin: 0 4px; padding: 0 0 0 4px; }
   nav .name { max-width: 220px; }
@@ -91,7 +94,6 @@ input, button, textarea {
 button { cursor: pointer; }
 :focus-visible { outline: 2px solid var(--series); outline-offset: 2px; }
 
-.title { margin: 2px 0 12px; }
 .filters { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-bottom: 16px; }
 .filters h1 { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
 .segments { display: flex; border: 1px solid var(--axis); border-radius: 7px; overflow: hidden; }
@@ -208,8 +210,18 @@ tbody tr + tr > * { border-top: 1px solid var(--grid); }
 .applications-dialog .pick label + label { border-top: 1px solid var(--grid); }
 .applications-dialog .pick .name { flex: 1; overflow-wrap: anywhere; }
 .applications-dialog textarea { display: block; width: 100%; padding: 8px 10px; resize: vertical; }
+.add-dialog { width: min(480px, 94vw); }
+.add-dialog > .scroll { background: none; }
+.add-dialog label { font-weight: 600; }
+.add-dialog input { display: block; width: 100%; min-height: 36px; margin-top: 4px; }
+.add-dialog p { margin: 4px 0 16px; }
 .prompt > p:first-child { margin-top: 0; }
-.message .prompt > p:first-child { margin-top: 8px; }
+.message .add-dialog { width: min(480px, 94vw); }
+.add-dialog > .scroll { background: none; }
+.add-dialog label { font-weight: 600; }
+.add-dialog input { display: block; width: 100%; min-height: 36px; margin-top: 4px; }
+.add-dialog p { margin: 4px 0 16px; }
+.prompt > p:first-child { margin-top: 8px; }
 .prompt label { display: block; margin-top: 6px; }
 .prompt input { min-height: 0; vertical-align: -2px; }
 .copy { display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: center; margin-top: 14px; }

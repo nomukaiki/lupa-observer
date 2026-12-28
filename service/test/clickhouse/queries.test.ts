@@ -4,7 +4,7 @@ import { before, test } from "node:test";
 import { ClickHouse } from "../../src/clickhouse.ts";
 import { migrate } from "../../src/migrate.ts";
 import { savePicture } from "../../src/pictures.ts";
-import { apps, changes, live, overview, type PictureState, pictureStates, screens, type Filter } from "../../src/queries.ts";
+import { changes, live, overview, type PictureState, pictureStates, screens, summaries, type Filter } from "../../src/queries.ts";
 import { batch, event, post, serve, signIn, testConfig } from "../helpers.ts";
 
 const config = testConfig({
@@ -60,7 +60,7 @@ test("counts what was sent, once, for the person who did it", async (t) => {
   assert.equal(now.minutes.reduce((a, b) => a + b, 0), 5);
   assert.ok(now.lastEventAt! > Date.now() / 1000 - 60);
 
-  const summary = await apps(db, config.workspace, config.apps);
+  const summary = await summaries(db, config.workspace, config.apps);
   assert.deepEqual(summary.map((a) => [a.id, a.activeNow, a.users, a.events]), [["site", 1, 1, 1], ["ios", 2, 2, 5]]);
   assert.deepEqual(summary[1]!.parts.map((p) => [p.id, p.activeNow]), [["ios", 2], ["watchos", 1]]);
 });
@@ -69,7 +69,7 @@ test("an app that never sent anything has zeros, not an error", async () => {
   const empty = { ...filter, workspace: "nobody" };
   assert.deepEqual((await overview(db, empty)).current, { users: 0, sessions: 0, views: 0, events: 0 });
   assert.equal((await live(db, empty)).lastEventAt, null);
-  assert.equal((await apps(db, "nobody", config.apps))[0]!.lastEventAt, null);
+  assert.equal((await summaries(db, "nobody", config.apps))[0]!.lastEventAt, null);
 });
 
 test("the sign of a change is another one for the app that got something, and only then", async (t) => {
@@ -101,7 +101,7 @@ test("a list of pages divides the web into a website and a web app, also what is
   // One visitor reads the website and goes on to the app.
   await post(base, batch([view("/", "ana"), view("/blog/hello", "ana"), view("/home", "ana"), event({ name: "saved", page: "/home", anonymous_id: "ana", session_id: "ana" }), view("/", "ben")], { context: { platform: "web" } }));
   await post(base, batch([event({ type: "screen", name: "screen_view", page: "/", anonymous_id: "phone", session_id: "phone" })]));
-  const parts = async () => (await apps(db, own.workspace, config.apps))[1]!.parts.map((p) => [p.id, p.activeNow, p.lastEventAt !== null]);
+  const parts = async () => (await summaries(db, own.workspace, config.apps))[1]!.parts.map((p) => [p.id, p.activeNow, p.lastEventAt !== null]);
   const count = async (part: string) => {
     const { current: { users, views, events } } = await overview(db, { ...mine, part });
     return [users, views, events];
@@ -227,4 +227,22 @@ test("clicks are kept apart by the size of the window, once there are enough", a
   assert.deepEqual(sizes.map((s) => [s.size, s.clicks, s.heat, s.picture !== null]), [["standard", 20, [[60, 1000, 20]], false], ["wide", 25, [[80, 1000, 25]], true]]);
   const listed = await pictureStates(db, own.workspace, "ios");
   assert.deepEqual(listed.map((s) => [s.layout, s.width, s.picture !== null]).sort(), [["desktop", 1280, false], ["desktop-wide", 1920, true], ["phone", 393, false]]);
+});
+
+test("an app added in the dashboard is there after a restart, and counts what it is sent", async (t) => {
+  const own = { ...config, workspace: `test-${crypto.randomUUID()}` };
+  const base = await serve(t, db, own);
+  const headers = { Cookie: await signIn(base) };
+  const before = await changes(db, own.workspace);
+  const added = await fetch(`${base}/api/apps`, { method: "POST", headers, body: JSON.stringify({ name: "It's new", site: "new.example" }) });
+  assert.deepEqual(await added.json(), { id: "it-s-new" });
+  assert.notDeepEqual(await changes(db, own.workspace), before, "other open dashboards follow");
+
+  const again = await serve(t, db, own);
+  const list = async () => (await (await fetch(`${again}/api/apps`, { headers })).json()) as { id: string; name: string; site: string; writeKey: string; events: number; lastEventAt: number | null }[];
+  const app = (await list())[2]!;
+  assert.deepEqual([app.name, app.site, app.lastEventAt], ["It's new", "https://new.example", null]);
+  assert.equal((await post(again, batch([event()], { write_key: app.writeKey }))).status, 202);
+  assert.equal((await list())[2]!.events, 1);
+  assert.equal((await fetch(`${again}/api/overview?app=it-s-new`, { headers })).status, 200);
 });

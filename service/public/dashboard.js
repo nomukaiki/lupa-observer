@@ -1,3 +1,4 @@
+import { openAdd } from "/add.js";
 import { applicationName, inOrder, openApplications } from "/applications.js";
 import { compact, el, lineChart } from "/chart.js";
 import { morphChildren } from "/morph.js";
@@ -229,7 +230,8 @@ function drawNav(apps = listed) {
   const part = partOf(known);
   morphChildren(nav, [el("ul", {},
     el("li", {}, navLink("", "", "All apps", 0, !known)),
-    ...apps.map((a) => el("li", { class: a === known && "open" }, navLink(a.id, "", a.name, a.activeNow, a === known && !part), ...(a === known ? partLinks(a, part) : []))))]);
+    ...apps.map((a) => el("li", { class: a === known && "open" }, navLink(a.id, "", a.name, a.activeNow, a === known && !part), ...(a === known ? partLinks(a, part) : []))),
+    el("li", {}, addButton("nav-add")))]);
   const now = `${known?.id} ${part}`;
   if (shown === now) return;
   shown = now;
@@ -239,6 +241,8 @@ function drawNav(apps = listed) {
   if (link.left < box.left || link.right > box.right) nav.scrollLeft += link.left - box.left - (box.width - link.width) / 2;
   if (link.top < box.top || link.bottom > box.bottom) nav.scrollTop += link.top - box.top - (box.height - link.height) / 2;
 }
+
+const addButton = (id) => el("button", { id, class: "add-app", type: "button", onclick: () => openAdd((app) => go({ app, part: "", tab: "" })) }, "Add an app");
 
 /** The applications of the app that is open. A single one would only repeat it. */
 function partLinks(app, part) {
@@ -294,7 +298,7 @@ function home(apps) {
       el("td", { class: "num", "data-ago": a.lastEventAt ?? undefined }, a.lastEventAt ? ago(a.lastEventAt) : "Never")));
   const head = ["App", "Active now", "Users, 7 days", "Events, 7 days", "Last event"];
   return [
-    el("h1", { class: "title" }, "All apps"),
+    el("div", { class: "filters" }, el("h1", {}, "All apps"), addButton("home-add")),
     el("section", { class: "card scroll" }, el("table", {},
       el("thead", {}, el("tr", {}, ...head.map((h, i) => el("th", { scope: "col", class: i ? "num" : "" }, h)))),
       el("tbody", {}, ...rows))),
