@@ -203,6 +203,13 @@ export declare type Event = Message<"lupa.v1.Event"> & {
    * @generated from field: google.protobuf.Struct properties = 11;
    */
   properties?: JsonObject | undefined;
+
+  /**
+   * The window as a page or screen was shown.
+   *
+   * @generated from field: lupa.v1.Size window = 12;
+   */
+  window?: Size | undefined;
 };
 
 /**
@@ -210,6 +217,29 @@ export declare type Event = Message<"lupa.v1.Event"> & {
  * Use `create(EventSchema)` to create a new message.
  */
 export declare const EventSchema: GenMessage<Event>;
+
+/**
+ * In CSS pixels on the web and points on Apple platforms.
+ *
+ * @generated from message lupa.v1.Size
+ */
+export declare type Size = Message<"lupa.v1.Size"> & {
+  /**
+   * @generated from field: uint32 width = 1;
+   */
+  width: number;
+
+  /**
+   * @generated from field: uint32 height = 2;
+   */
+  height: number;
+};
+
+/**
+ * Describes the message lupa.v1.Size.
+ * Use `create(SizeSchema)` to create a new message.
+ */
+export declare const SizeSchema: GenMessage<Size>;
 
 /**
  * @generated from message lupa.v1.Utm
@@ -269,6 +299,13 @@ export declare type Tap = Message<"lupa.v1.Tap"> & {
    * @generated from field: double y = 5;
    */
   y: number;
+
+  /**
+   * The window it was in.
+   *
+   * @generated from field: lupa.v1.Size window = 6;
+   */
+  window?: Size | undefined;
 };
 
 /**

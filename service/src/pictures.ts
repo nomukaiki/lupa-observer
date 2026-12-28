@@ -1,10 +1,11 @@
 import type { Store } from "./clickhouse.ts";
+import { WIDTHS } from "./layouts.ts";
 
 /** What a dashboard sends is far below this: it shrinks pictures first. */
 export const MAX_PICTURE_BYTES = 2 * 1024 * 1024;
 
 /** Empty: the platform has one shape only. */
-export const LAYOUTS = new Set(["", "phone", "tablet", "desktop"]);
+export const LAYOUTS = new Set(["", ...Object.keys(WIDTHS)]);
 
 /** One screen of one app as one kind of device shows it: the same name looks different on a phone and a watch. */
 export interface PictureKey {
@@ -17,10 +18,10 @@ export interface PictureKey {
 
 const WHERE_APP = "workspace_id = {workspace:String} AND app_id = {app:String}";
 
-/** The layouts a platform's screens come in, the same as layoutOf in ingest.ts gives them. */
+/** What a platform's pictures can be of. */
 export function layoutsOf(platform: string): string[] {
-  if (platform === "web") return ["phone", "tablet", "desktop"];
-  return platform === "ios" ? ["phone", "tablet"] : [""];
+  if (platform === "web") return Object.keys(WIDTHS);
+  return platform === "ios" ? Object.keys(WIDTHS).filter((layout) => !layout.startsWith("desktop")) : [""];
 }
 
 export function isJpeg(image: Buffer): boolean {

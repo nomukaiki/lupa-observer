@@ -26,7 +26,7 @@ async function open(t: TestContext, address = "/?app=site") {
   t.after(() => assert.deepEqual(errors, []));
 
   /** What the server knows. `views` of the screens are by page, most used first. */
-  const state = { views: 10, other: 1, status: 200, screens: [["/", 7], ["/about", 3]] as [string, number][], asked: [] as string[] };
+  const state = { views: 10, other: 1, status: 200, wide: null as number | null, screens: [["/", 7], ["/about", 3]] as [string, number][], asked: [] as string[] };
   const day = (n: number) => `2026-12-${String(n).padStart(2, "0")}`;
   const answers: Record<string, () => unknown> = {
     changes: () => ({ site: `events ${state.views}`, ios: `events ${state.other}` }),
@@ -42,7 +42,9 @@ async function open(t: TestContext, address = "/?app=site") {
         breakdowns: Object.fromEntries(["event", "page", "referrer", "country", "os", "browser", "device", "app_version"].map((d) => [d, [{ name: `${d} name`, users: state.views, events: state.views }]])),
       };
     },
-    screens: () => state.screens.map(([path, views]) => ({ page: path, platform: "web", layout: "desktop", users: views, views, clicks: views, heat: [[50, 50, views]], actions: [], picture: 1, leftOut: false })),
+    screens: () => state.screens.map(([path, views]) => ({ page: path, platform: "web", layout: "desktop", users: views, views, clicks: views, heat: [[50, 50, views]], actions: [], picture: 1, leftOut: false,
+      sizes: path === "/about" ? [{ size: "standard", clicks: 40, heat: [[50, 50, 40]], picture: null, leftOut: false }, { size: "wide", clicks: 60, heat: [[90, 50, 60]], picture: state.wide, leftOut: false }] : [],
+    })),
   };
   await page.route("**/api/**", async (route) => {
     const what = new URL(route.request().url()).pathname.replace("/api/", "");
@@ -152,6 +154,34 @@ describe("an open dashboard", { concurrency: 4 }, () => {
     await page.click("#screen-0-open");
     await page.click("dialog input[type=checkbox]");
     assert.equal(await page.isChecked("dialog input[type=checkbox]"), false);
+  });
+
+  test("a large picture can show the clicks of one size of window", async (t) => {
+    const { page, state, pass } = await open(t);
+    await page.click("#screen-0-open");
+    assert.equal(await page.locator("dialog .sizes").count(), 0, "not without enough clicks");
+    await page.keyboard.press("Escape");
+
+    await page.click("#screen-1-open");
+    const [count, note, image] = [page.locator("dialog .bar label"), page.locator("dialog .note"), page.locator("dialog img")];
+    assert.match(await count.innerText(), /40 clicks/, "starts with the size of the picture");
+    assert.equal(await note.isVisible(), false);
+    await page.getByRole("button", { name: /^Wide/ }).click();
+    assert.match(await count.innerText(), /60 clicks/);
+    assert.equal(await note.isVisible(), true, "says that the picture is of another size");
+    await page.getByRole("button", { name: "All sizes" }).click();
+    assert.match(await count.innerText(), /3 clicks/);
+    await page.keyboard.press("Escape");
+
+    state.wide = 5;
+    state.views++;
+    await pass(5);
+    await page.click("#screen-1-open");
+    await page.click("dialog input[type=checkbox]");
+    await page.getByRole("button", { name: /^Wide/ }).click();
+    assert.match((await image.getAttribute("src"))!, /layout=desktop-wide.*v=5/);
+    assert.equal(await note.isVisible(), false);
+    assert.equal(await page.locator("dialog .warm").count(), 0, "clicks stay switched off");
   });
 
   test("a message about a failed upload outlives a refresh", async (t) => {

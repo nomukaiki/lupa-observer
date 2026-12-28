@@ -1,9 +1,15 @@
 import { type Browser, chromium, devices, type Page } from "playwright-core";
 
+const phone = devices["iPhone 15"]!;
+const computer = devices["Desktop Chrome"]!;
+/** By the names and with the widths of WIDTHS in the service's layouts.ts. */
 export const LAYOUTS = {
-  phone: devices["iPhone 15"]!,
+  phone,
+  "phone-small": { ...phone, viewport: { width: 375, height: 667 } },
+  "phone-large": { ...phone, viewport: { width: 430, height: 932 } },
   tablet: devices["iPad (gen 7)"]!,
-  desktop: { ...devices["Desktop Chrome"]!, viewport: { width: 1280, height: 800 } },
+  desktop: { ...computer, viewport: { width: 1280, height: 800 } },
+  "desktop-wide": { ...computer, viewport: { width: 1920, height: 1080 } },
 };
 export type Layout = keyof typeof LAYOUTS;
 
@@ -37,6 +43,10 @@ export class Camera {
     try {
       // These visits are ours: keep them out of the numbers.
       await context.route(COLLECTOR, (route) => route.abort());
+      // What a page sends as it closes goes past the route, so it is not told that it closes.
+      await context.addInitScript(`for (const type of ["visibilitychange", "pagehide", "beforeunload", "unload"]) {
+        addEventListener(type, (event) => event.stopImmediatePropagation(), true);
+      }`);
       const page = await context.newPage();
       const response = await page.goto(url, { waitUntil: "load", timeout: LOAD_MS });
       if (!response?.ok()) throw new Refused(`The site answered ${response?.status() ?? "nothing"}`);

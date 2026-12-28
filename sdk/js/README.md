@@ -28,7 +28,7 @@ The `?.` matters: ad blockers stop scripts like this one, and your page should n
 | `data-app-version` | `appVersion` | none |
 | `data-auto-page-views` | `autoPageViews` | `true` |
 | `data-persistence` | `persistence` | `local`: a random id in localStorage. `memory` stores nothing, so each page load counts as a new visitor and session |
-| `data-clicks` | `clicks` | `false`. When on, records where people click, for the heatmaps: the position and the page, never the element, its text or the visitor |
+| `data-clicks` | `clicks` | `false`. When on, records where people click, for the heatmaps: the position, the page and the size of the window, never the element, its text or the visitor |
 | `data-require-consent` | `requireConsent` | `false`. When on, nothing is stored or sent until `optIn()` |
 
 A site with a Content Security Policy needs the Lupa address in `script-src` and `connect-src`.

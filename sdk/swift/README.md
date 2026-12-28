@@ -47,7 +47,7 @@ Lupa.track("trip_added", ["from": "LST", "stops": 3])
 
 ## Heatmaps
 
-`Lupa.start(…, recordsTaps: true)` records where people tap on iPhone and iPad, and the dashboard draws it over a screenshot of the screen. It covers screens that have a name, so put `.lupaScreen` on each. Only the position goes out, without the person or what was tapped. The keyboard is left out, and so is an iPhone held sideways.
+`Lupa.start(…, recordsTaps: true)` records where people tap on iPhone and iPad, and the dashboard draws it over a screenshot of the screen. It covers screens that have a name, so put `.lupaScreen` on each. Only the position and the size of the window go out, without the person or what was tapped. Screen views carry the size as well. The keyboard is left out, and so is an iPhone held sideways.
 
 Events wait on disk until Lupa has them, up to 1,000, and go out in batches of 20, also when the app goes to the background.
 

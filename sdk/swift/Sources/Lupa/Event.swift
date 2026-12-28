@@ -11,10 +11,11 @@ struct Event: Encodable {
     let userID: String?
     let sessionID: String
     let page: String?
+    let window: Size?
     let properties: [String: AnyValue]
 
     enum CodingKeys: String, CodingKey {
-        case id, type, name, timestamp, page, properties
+        case id, type, name, timestamp, page, window, properties
         case anonymousID = "anonymous_id"
         case userID = "user_id"
         case sessionID = "session_id"
@@ -29,6 +30,13 @@ struct Tap: Encodable {
     let page: String
     let x: Double
     let y: Double
+    let window: Size
+}
+
+/// The size of a window, in points.
+struct Size: Codable, Equatable {
+    let width: Int
+    let height: Int
 }
 
 struct AnyValue: Encodable {
@@ -45,7 +53,7 @@ struct Context: Sendable {
     var device: String
     var locale: String
     var sdkName = "lupa-swift"
-    var sdkVersion = "0.2.0"
+    var sdkVersion = "0.3.0"
 
     static var device: Context {
         let version = ProcessInfo.processInfo.operatingSystemVersion

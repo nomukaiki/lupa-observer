@@ -51,19 +51,20 @@ test("the contract and the older JSON store the same rows", async (t) => {
   const context = { platform: "ios", os: "iOS", device: "iPhone17,1", locale: "en-GB" };
   const properties = { from: "LST", stops: 3, km: 1.5, direct: true, none: null, nested: { a: [1] }, empty: "" };
   const utm = { source: "newsletter", medium: "email", campaign: "spring" };
+  const window = { width: 393, height: 852 };
   const headers = { "CF-IPCountry": "PT" };
   assert.equal((await send(base, bytes(batch({
     context: { ...context, appVersion: "1.4", osVersion: "18.2", sdkName: "lupa-swift", sdkVersion: "0.2.0" },
-    events: [{ id: "e", type: EventType.SCREEN, name: "screen_view", timestamp: timestampFromDate(at), anonymousId: "a", userId: "u", sessionId: "s", page: "Trips", referrer: "r.example", utm, properties }],
-    taps: [{ id: "t", timestamp: timestampFromDate(at), page: "Trips", x: 0, y: 0.25 }],
+    events: [{ id: "e", type: EventType.SCREEN, name: "screen_view", timestamp: timestampFromDate(at), anonymousId: "a", userId: "u", sessionId: "s", page: "Trips", referrer: "r.example", utm, window, properties }],
+    taps: [{ id: "t", timestamp: timestampFromDate(at), page: "Trips", x: 0, y: 0.25, window }],
   })), headers)).status, 200);
   assert.equal((await post(base, {
     write_key: "lw_ios_key",
     sent_at: new Date().toISOString(),
     context: { ...context, app_version: "1.4", os_version: "18.2", sdk_name: "lupa-swift", sdk_version: "0.2.0" },
     events: [
-      { id: "e", type: "screen", name: "screen_view", timestamp: at.toISOString(), anonymous_id: "a", user_id: "u", session_id: "s", page: "Trips", referrer: "r.example", utm, properties },
-      { id: "t", type: "tap", timestamp: at.toISOString(), page: "Trips", x: 0, y: 0.25 },
+      { id: "e", type: "screen", name: "screen_view", timestamp: at.toISOString(), anonymous_id: "a", user_id: "u", session_id: "s", page: "Trips", referrer: "r.example", utm, window, properties },
+      { id: "t", type: "tap", timestamp: at.toISOString(), page: "Trips", x: 0, y: 0.25, window },
     ],
   }, headers)).status, 202);
   for (const rows of Object.values(tables)) {
@@ -72,6 +73,7 @@ test("the contract and the older JSON store the same rows", async (t) => {
     assert.deepEqual(contract, json);
   }
   assert.equal(tables.events![0]!.country, "PT");
+  for (const [row] of Object.values(tables)) assert.deepEqual([row!.window_width, row!.window_height], [393, 852]);
 });
 
 test("refuses what it cannot take, with a status that says whether to send again", async (t) => {
@@ -138,10 +140,10 @@ test("what the Swift SDK writes is what the contract says", async () => {
     sentAt: timestampFromDate(new Date("2027-01-15T08:00:05Z")),
     context: { platform: "ios", appVersion: "1.2", os: "iOS", osVersion: "18.1", device: "iPhone17,1", locale: "en-GB", sdkName: "lupa-swift", sdkVersion: "test" },
     events: [
-      { id: "e-1", type: EventType.SCREEN, name: "screen_view", timestamp: at, anonymousId: "anon", userId: "user-7", sessionId: "s", page: "Trips", properties: {} },
+      { id: "e-1", type: EventType.SCREEN, name: "screen_view", timestamp: at, anonymousId: "anon", userId: "user-7", sessionId: "s", page: "Trips", window: { width: 393, height: 852 }, properties: {} },
       { id: "e-2", type: EventType.TRACK, name: "trip_added", timestamp: at, anonymousId: "anon", sessionId: "s", properties: { direct: true, from: "São Bento 🚆", km: 1.5, none: "", stops: 300 } },
       { id: "e-3", type: EventType.IDENTIFY, name: "identify", timestamp: at, anonymousId: "anon", userId: "user-7", sessionId: "s", properties: {} },
     ],
-    taps: [{ id: "t-1", timestamp: at, page: "Trips", x: 0, y: 0.75 }],
+    taps: [{ id: "t-1", timestamp: at, page: "Trips", x: 0, y: 0.75, window: { width: 393, height: 852 } }],
   }));
 });

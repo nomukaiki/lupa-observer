@@ -11,6 +11,11 @@ const MAX_HEIGHT = 10_000;
 /** The server's own limit is 2 MB. */
 const MAX_BYTES = 1_900_000;
 const LAYOUTS = { phone: "phone", tablet: "tablet", desktop: "computer" };
+/** Within a layout, by the width of the window: SMALL, LARGE and WIDE in the service's layouts.ts. */
+const SIZES = {
+  phone: { small: "Small, up to 380", standard: "Standard", large: "Large, from 414" },
+  desktop: { standard: "Standard", wide: "Wide, from 1536" },
+};
 /** From here on a picture is a whole page, and a card shows only its top. */
 const LONG = 2.4;
 
@@ -54,11 +59,13 @@ async function work() {
 export function screenCards({ id: app, camera }, screens, platforms, refresh) {
   // The server decides; this only keeps from offering what it would refuse.
   const reachable = (s) => camera && s.platform === "web" && s.page.startsWith("/") && !s.page.includes("/:");
-  for (const screen of screens) {
-    const url = address(app, screen);
-    if (reachable(screen) && !screen.picture && !screen.leftOut && !tried.has(url)) photograph(url, refresh);
+  // The standard size is the layout's own picture, which is in the list already.
+  const wanted = screens.filter(reachable).flatMap((s) => [s, ...s.sizes.filter(({ size }) => size !== "standard").map((size) => ({ ...s, ...size }))]);
+  for (const each of wanted) {
+    const url = address(app, each);
+    if (!each.picture && !each.leftOut && !tried.has(url)) photograph(url, refresh);
   }
-  const left = screens.filter((s) => underWay.has(address(app, s))).length;
+  const left = wanted.filter((s) => underWay.has(address(app, s))).length;
   const result = el("p", { class: "muted", role: "status" }, left > 0 ? `Lupa is taking screenshots of the website: ${left} to go.` : added.app === app ? added.text : "");
   const addAll = async (files) => {
     const failed = [];
@@ -99,20 +106,22 @@ function describe(screen, platforms) {
   return screen.layout ? `${platform}, ${LAYOUTS[screen.layout]}` : platform;
 }
 
-function address(app, { platform, layout, page }) {
-  return `/api/picture?${new URLSearchParams({ app, platform, layout, page })}`;
+/** With a `size`, the address of that size's own picture. */
+function address(app, { platform, layout, page, size = "standard" }) {
+  return `/api/picture?${new URLSearchParams({ app, platform, layout: size === "standard" ? layout : `${layout}-${size}`, page })}`;
 }
 
-/** "Trips.png" is the screen Trips; "%2Fabout.phone.jpg" is /about on phones. */
+/** "Trips.png" is the screen Trips; "%2Fabout.phone.jpg" is /about on phones, "Trips.phone-large.png" on large ones. */
 function screenFor(file, screens) {
-  const [, name, layout] = /^(.*?)(?:\.(phone|tablet|desktop))?\.\w+$/.exec(file) ?? [];
+  const [, name, layout, size] = /^(.*?)(?:\.(phone|tablet|desktop)(?:-(small|large|wide))?)?\.\w+$/.exec(file) ?? [];
   let page = name;
   try {
     page = decodeURIComponent(name);
   } catch {
     // A plain name with a % in it.
   }
-  return screens.find((s) => s.page === page && (!layout || s.layout === layout));
+  const screen = screens.find((s) => s.page === page && (!layout || s.layout === layout));
+  return screen && size ? { ...screen, size } : screen;
 }
 
 async function send(url, options) {
@@ -160,7 +169,7 @@ function card(app, screen, i, device, refresh, addAll, reachable) {
   };
   const source = `${url}&v=${picture}`;
   const shown = picture
-    ? el("button", { class: "shot", id: `screen-${i}-open`, type: "button", "aria-label": `Enlarge ${name}`, onclick: () => enlarge(screen, name, source) }, pictureWithHeat(screen, name, source))
+    ? el("button", { class: "shot", id: `screen-${i}-open`, type: "button", "aria-label": `Enlarge ${name}`, onclick: () => enlarge(app, screen, name, source) }, pictureWithHeat({ ...screen, ...standard(screen) }, name, source))
     : placeholder();
 
   const node = el("article", {
@@ -225,39 +234,71 @@ function pictureWithHeat({ layout, clicks, heat }, name, source) {
   return box;
 }
 
-/** The picture large enough to read, with the clicks to switch on and off and to count by pointing. */
-function enlarge(screen, name, source) {
-  const { layout, clicks, heat } = screen;
-  const box = pictureWithHeat(screen, name, source);
-  if (layout === "phone") box.classList.add("narrow");
+/** The clicks that belong on the layout's own picture, once the sizes are told apart. */
+const standard = ({ sizes }) => sizes.find(({ size }) => size === "standard");
+
+/** The picture large enough to read, with the clicks to switch on and off, to count by pointing, and to see for one size of window. */
+function enlarge(app, screen, name, source) {
+  const { layout, clicks, sizes } = screen;
+  const first = standard(screen);
   const close = el("button", { type: "button", onclick: () => dialog.close() }, "Close");
   const bar = el("div", { class: "bar" }, el("h2", {}, name));
-  const dialog = el("dialog", { class: "enlarged", "aria-label": name, onclose: () => dialog.remove(), onclick: (event) => event.target === dialog && dialog.close() },
-    bar, el("div", { class: "scroll", tabindex: 0, role: "group", "aria-label": "Screenshot" }, box));
+  const scroll = el("div", { class: "scroll", tabindex: 0, role: "group", "aria-label": "Screenshot" });
+  const dialog = el("dialog", { class: "enlarged", "aria-label": name, onclose: () => dialog.remove(), onclick: (event) => event.target === dialog && dialog.close() }, bar);
+  const toggle = el("input", { type: "checkbox", checked: true, onchange: () => scroll.firstChild.classList.toggle("warm", toggle.checked) });
+  const count = el("span");
+  const note = el("p", { class: "muted note", role: "status", hidden: true });
+
+  const show = (size) => {
+    // A size without a picture of its own is drawn on the layout's.
+    const own = size?.picture && size.size !== "standard" ? `${address(app, { ...screen, ...size })}&v=${size.picture}` : undefined;
+    const shown = { ...screen, ...(size && { clicks: size.clicks, heat: size.heat }) };
+    const box = pictureWithHeat(shown, name, own ?? source);
+    if (layout === "phone") box.classList.add("narrow");
+    if (!toggle.checked) box.classList.remove("warm");
+    if (shown.clicks > 0) countByPointing(box, shown, toggle);
+    count.textContent = ` ${shown.clicks.toLocaleString("en")} clicks`;
+    note.hidden = sizes.length === 0 || size?.size === "standard" || Boolean(own);
+    note.textContent = size
+      ? "There is no screenshot of this size yet, so its clicks are on the standard one and may be a little off."
+      : "The clicks from other sizes may be a little off on this screenshot.";
+    scroll.replaceChildren(box);
+  };
+
   if (clicks > 0) {
-    const toggle = el("input", { type: "checkbox", checked: true, onchange: () => box.classList.toggle("warm", toggle.checked) });
-    bar.append(
-      el("label", {}, toggle, ` ${clicks.toLocaleString("en")} clicks`),
-      el("span", { class: "legend muted" }, "Fewer", el("span", { class: "ramp" }), "More"));
-    const tooltip = el("div", { class: "tooltip", hidden: true });
-    box.append(tooltip);
-    box.addEventListener("pointermove", (event) => {
-      const area = box.getBoundingClientRect();
-      const [x, y] = [(event.clientX - area.left) / area.width, (event.clientY - area.top) / area.height];
-      const near = clicksNear(heat, x, y, area.height / area.width, layout);
-      tooltip.hidden = near === 0 || !toggle.checked;
-      tooltip.replaceChildren(el("strong", {}, near.toLocaleString("en")), `${near === 1 ? "click" : "clicks"} around here`);
-      tooltip.style.top = `${y * 100}%`;
-      tooltip.style[x < 0.5 ? "left" : "right"] = `calc(${(x < 0.5 ? x : 1 - x) * 100}% + 14px)`;
-      tooltip.style[x < 0.5 ? "right" : "left"] = "auto";
-    });
-    box.addEventListener("pointerleave", () => { tooltip.hidden = true; });
+    bar.append(el("label", {}, toggle, count), el("span", { class: "legend muted" }, "Fewer", el("span", { class: "ramp" }), "More"));
   } else {
     bar.append(el("span", { class: "muted" }, "No clicks recorded in this period"));
   }
   bar.append(close);
+  if (sizes.length > 0) {
+    const pick = (size, label) => el("button", { type: "button", "aria-pressed": String(size === first), onclick: (e) => {
+      for (const other of e.currentTarget.parentElement.children) other.setAttribute("aria-pressed", String(other === e.currentTarget));
+      show(size);
+    } }, label);
+    dialog.append(el("div", { class: "sizes" },
+      el("div", { class: "segments", role: "group", "aria-label": "Size of the window" }, ...sizes.map((s) => pick(s, SIZES[layout][s.size])), pick(undefined, "All sizes")), note));
+  }
+  dialog.append(scroll);
+  show(first);
   document.body.append(dialog);
   dialog.showModal();
+}
+
+function countByPointing(box, { heat, layout }, toggle) {
+  const tooltip = el("div", { class: "tooltip", hidden: true });
+  box.append(tooltip);
+  box.addEventListener("pointermove", (event) => {
+    const area = box.getBoundingClientRect();
+    const [x, y] = [(event.clientX - area.left) / area.width, (event.clientY - area.top) / area.height];
+    const near = clicksNear(heat, x, y, area.height / area.width, layout);
+    tooltip.hidden = near === 0 || !toggle.checked;
+    tooltip.replaceChildren(el("strong", {}, near.toLocaleString("en")), `${near === 1 ? "click" : "clicks"} around here`);
+    tooltip.style.top = `${y * 100}%`;
+    tooltip.style[x < 0.5 ? "left" : "right"] = `calc(${(x < 0.5 ? x : 1 - x) * 100}% + 14px)`;
+    tooltip.style[x < 0.5 ? "right" : "left"] = "auto";
+  });
+  box.addEventListener("pointerleave", () => { tooltip.hidden = true; });
 }
 
 /** Draws the picture again as a JPEG, which also leaves behind the place and device a photo file can carry. */

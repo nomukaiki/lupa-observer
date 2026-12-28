@@ -31,6 +31,13 @@ export interface Tap {
   page: string;
   x: number;
   y: number;
+  window?: Size;
+}
+
+/** Of the window, in CSS pixels. */
+export interface Size {
+  width: number;
+  height: number;
 }
 
 export interface Event {
@@ -44,6 +51,7 @@ export interface Event {
   page: string;
   referrer?: string;
   utm?: { source?: string; medium?: string; campaign?: string };
+  window?: Size;
   properties?: Properties;
 }
 
@@ -88,7 +96,7 @@ export class Lupa {
   page(path: string = location.pathname, properties?: Properties): void {
     const first = this.path === null;
     this.path = path;
-    this.add("page", "page_view", { page: path, ...(first ? { referrer: referrer() } : {}), utm: utm(), properties });
+    this.add("page", "page_view", { page: path, ...(first ? { referrer: referrer() } : {}), utm: utm(), window: windowSize(), properties });
   }
 
   /**
@@ -263,6 +271,7 @@ export class Lupa {
         page: this.path,
         x: part(event.pageX, scrollWidth),
         y: part(y, scrollHeight),
+        window: windowSize(),
       });
     }, true);
   }
@@ -302,6 +311,12 @@ function referrer(): string | undefined {
 
 function part(position: number, whole: number): number {
   return Math.round(Math.min(1, Math.max(0, position / whole)) * 10_000) / 10_000;
+}
+
+/** Not innerWidth, which changes as someone zooms in with two fingers. */
+function windowSize(): Size {
+  const { clientWidth, clientHeight } = document.documentElement;
+  return { width: clientWidth, height: clientHeight };
 }
 
 /** Whether it is in a bar that stays put while the page scrolls: a picture of the page has that at the top. */
