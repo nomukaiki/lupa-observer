@@ -97,6 +97,17 @@ For an app with a `site`, Lupa takes the pictures itself. The first time the das
 - **What it cannot picture:** pages behind a sign-in, names such as `/invite/:token` that stand for many addresses, and native apps. If a page leads elsewhere or answers with an error, no picture is stored, and Lupa does not try again by itself. A page that shows its sign-in at the same address does get pictured that way.
 - **Leaving a page out:** remove its picture. Lupa takes no new one until someone asks.
 
+### Pictures from a project
+
+What the camera cannot see, a project can picture itself: it runs on a developer's computer with made-up data, and sends the result. The setup prompt tells a coding agent how.
+
+| Request | What it does |
+|---|---|
+| `GET /v1/pictures` | Lists the screens seen in the last 90 days, with when each picture was stored |
+| `PUT /v1/pictures?platform=web&layout=phone&page=%2Fhome` | Stores a JPEG of up to 2 MB as that screen's picture |
+
+Both take `Authorization: Bearer lp_…`, the app's picture key. It is not the write key: that one is in every page and app, so anyone could replace the pictures. The picture key is a secret and can do nothing else. It is made from `SESSION_KEY`, so there is nothing to set up. Replacing `SESSION_KEY` replaces every picture key, and signs everyone out.
+
 ### Clicks
 
 With `data-clicks` or `recordsTaps`, the SDKs also send `{ "id", "type": "tap", "timestamp", "page", "x", "y" }`, where `x` and `y` are parts of the page's width and height. The dashboard draws them over the picture.

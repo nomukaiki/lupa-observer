@@ -1,14 +1,14 @@
 import { readFileSync } from "node:fs";
 import type { IncomingMessage, RequestListener, ServerResponse } from "node:http";
-import { PasswordCheck, Sessions } from "./auth.ts";
+import { PasswordCheck, pictureKey, same, Sessions } from "./auth.ts";
 import { NoPicture, pageAddress, takePicture } from "./camera.ts";
 import type { Store } from "./clickhouse.ts";
 import type { AppConfig, Config } from "./config.ts";
 import { SEARCH_RANGES, type SearchRange } from "./engines.ts";
 import { begin, CALLBACK_PATH, finish, forget } from "./google.ts";
 import { MAX_BODY_BYTES, MAX_EVENTS, toRows } from "./ingest.ts";
-import { isJpeg, LAYOUTS, MAX_PICTURE_BYTES, type PictureKey, readPicture, savePicture } from "./pictures.ts";
-import { apps, changes, live, overview, RANGES, screens, type Range } from "./queries.ts";
+import { isJpeg, LAYOUTS, layoutsOf, MAX_PICTURE_BYTES, type PictureKey, readPicture, savePicture } from "./pictures.ts";
+import { apps, changes, live, overview, pictureStates, RANGES, screens, type Range } from "./queries.ts";
 import { Search, type Site } from "./search.ts";
 import { isBot } from "./useragent.ts";
 import { COMMIT, VERSION } from "./version.ts";
@@ -186,6 +186,30 @@ export function createHandler(config: Config, store: Store): RequestListener {
     }).end(image);
   }
 
+  /** For an app's own project, which sends pictures of the screens the camera cannot see. */
+  async function projectPictures(req: IncomingMessage, res: ServerResponse, url: URL): Promise<void> {
+    const given = /^Bearer (\S+)$/.exec(req.headers.authorization ?? "")?.[1] ?? "";
+    const app = config.apps.find((a) => same(given, pictureKey(config.sessionKey, a)));
+    if (!app) throw new HttpError(401, "Unknown picture key. It is not the write key: copy it from the app's setup prompt in Lupa");
+    if (req.method === "GET") {
+      send(res, 200, { app: app.id, screens: await pictureStates(store, config.workspace, app.id) });
+      return;
+    }
+    if (req.method !== "PUT") throw new HttpError(405, "Use GET or PUT");
+    const page = url.searchParams.get("page") ?? "";
+    const platform = url.searchParams.get("platform") ?? "";
+    const layout = url.searchParams.get("layout") ?? "";
+    if (!page || page.length > 512) throw new HttpError(400, "page must be the name of a page or screen, as sent to Lupa");
+    if (!/^[a-z]{1,32}$/.test(platform)) throw new HttpError(400, "platform must be web, ios, macos, watchos, tvos or visionos");
+    const layouts = layoutsOf(platform);
+    // A picture under another layout would be stored and never shown.
+    if (!layouts.includes(layout)) throw new HttpError(400, layouts[0] ? `layout must be ${layouts.join(" or ")} for ${platform}` : `Leave layout out for ${platform}`);
+    const image = await readBytes(req, MAX_PICTURE_BYTES);
+    if (!isJpeg(image)) throw new HttpError(415, "The picture must be a JPEG");
+    await savePicture(store, { workspace: config.workspace, app: app.id, platform, layout, page }, image);
+    send(res, 200, { ok: true });
+  }
+
   /** Takes the picture of a website's page and stores it. */
   async function photograph(app: AppConfig, key: PictureKey): Promise<void> {
     const address = pageAddress(app, key.platform, key.page);
@@ -208,7 +232,7 @@ export function createHandler(config: Config, store: Store): RequestListener {
   async function api(req: IncomingMessage, res: ServerResponse, url: URL): Promise<void> {
     if (url.pathname === "/api/apps") {
       const found = await apps(store, config.workspace, config.apps);
-      send(res, 200, found.map((a) => ({ ...a, camera: Boolean(config.camera && a.site) })));
+      send(res, 200, found.map((a) => ({ ...a, camera: Boolean(config.camera && a.site), pictureKey: pictureKey(config.sessionKey, a) })));
       return;
     }
     if (url.pathname === "/api/changes") return send(res, 200, await latestChanges());
@@ -256,6 +280,7 @@ export function createHandler(config: Config, store: Store): RequestListener {
     const url = new URL(req.url ?? "/", "http://lupa");
     const path = url.pathname;
     if (path === "/v1/events") return collect(req, res);
+    if (path === "/v1/pictures") return projectPictures(req, res, url);
     if (path === "/login" && req.method === "POST") return login(req, res);
     if (path.startsWith("/api/search")) {
       if (!sessions.isSignedIn(req.headers.cookie)) throw new HttpError(401, "Sign in first");

@@ -2,9 +2,10 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { batch, serve, signIn } from "./helpers.ts";
 
-type App = { name: string; writeKey: string; origins: string[] };
-const { setupPrompt } = await import(new URL("../public/prompt.js", import.meta.url).href) as {
-  setupPrompt: (app: App, endpoint: string, clicks?: boolean) => string;
+type App = { name: string; writeKey: string; origins: string[]; camera?: boolean; pictureKey?: string };
+const { screenshotPrompt, setupPrompt } = await import(new URL("../public/prompt.js", import.meta.url).href) as {
+  setupPrompt: (app: App, endpoint: string, options?: { clicks?: boolean; pictures?: boolean }) => string;
+  screenshotPrompt: (app: App, endpoint: string) => string;
 };
 const site: App = { name: "Site", writeKey: "lw_site_key", origins: ["https://site.example"] };
 
@@ -18,9 +19,19 @@ test("the setup prompt needs nothing filled in", () => {
 
 test("the setup prompt turns clicks on only when asked", () => {
   assert.doesNotMatch(setupPrompt(site, "https://lupa.example"), /" data-clicks|recordsTaps: true/);
-  const prompt = setupPrompt(site, "https://lupa.example", true);
+  const prompt = setupPrompt(site, "https://lupa.example", { clicks: true });
   assert.equal(prompt.match(/" data-clicks/g)?.length, 2, "in both script tags");
   assert.match(prompt, /recordsTaps: true/);
+});
+
+test("the picture key is only in a prompt that asks for screenshots", () => {
+  const app = { ...site, camera: true, pictureKey: "lp_secret" };
+  assert.doesNotMatch(setupPrompt(app, "https://lupa.example", { clicks: true }), /lp_secret|undefined/);
+  for (const prompt of [setupPrompt(app, "https://lupa.example", { pictures: true }), screenshotPrompt(app, "https://lupa.example")]) {
+    assert.equal(prompt.split("lp_secret").length, 2, "once");
+    assert.ok(prompt.includes('"https://lupa.example/v1/pictures?platform=web&layout=phone&page=%2Fhome"'));
+    assert.doesNotMatch(prompt, /undefined|\[object/);
+  }
 });
 
 test("the dashboard gets what the prompt needs, after sign-in", async (t) => {

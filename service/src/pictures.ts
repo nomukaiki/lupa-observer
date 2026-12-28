@@ -17,6 +17,12 @@ export interface PictureKey {
 
 const WHERE_APP = "workspace_id = {workspace:String} AND app_id = {app:String}";
 
+/** The layouts a platform's screens come in, the same as layoutOf in ingest.ts gives them. */
+export function layoutsOf(platform: string): string[] {
+  if (platform === "web") return ["phone", "tablet", "desktop"];
+  return platform === "ios" ? ["phone", "tablet"] : [""];
+}
+
 export function isJpeg(image: Buffer): boolean {
   return image.length > 3 && image[0] === 0xff && image[1] === 0xd8 && image[2] === 0xff;
 }
