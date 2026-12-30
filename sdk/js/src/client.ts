@@ -1,3 +1,4 @@
+import { mustAsk } from "./region.ts";
 import { Store } from "./store.ts";
 import { VERSION } from "./version.ts";
 import { encodeBatch } from "./wire.ts";
@@ -15,8 +16,10 @@ export interface Options {
   /**
    * "local" keeps a random id in localStorage, so a returning visitor counts
    * once. "memory" keeps nothing on the device: every page load is a new visitor.
+   * "region" is "memory" in Europe outside the UK, where consent comes first, and
+   * "local" elsewhere: see shouldAsk. The visitor's own answer, given with remember() or forget(), comes first.
    */
-  persistence?: "local" | "memory";
+  persistence?: "local" | "memory" | "region";
   /** Store and send nothing until optIn() is called. Default false. */
   requireConsent?: boolean;
   /** Record where on the page people click, for the heatmaps. Never what is there or who clicked. Default false. */
@@ -52,6 +55,8 @@ export interface Event {
   referrer?: string;
   utm?: { source?: string; medium?: string; campaign?: string };
   window?: Size;
+  /** "kept" when the next page load has the same anonymous_id, "page" when not. */
+  identity?: "kept" | "page";
   properties?: Properties;
 }
 
@@ -60,6 +65,8 @@ const BATCH = 20;
 const MAX_QUEUE = 500;
 const MAX_RETRY_MS = 60_000;
 const SESSION_MS = 30 * 60_000;
+/** A kept id is replaced after 13 months, however often someone comes back. */
+const MAX_ID_MS = 395 * 24 * 3600_000;
 /** Browsers refuse a keepalive request with a body over 64 KiB. */
 const MAX_KEEPALIVE = 60_000;
 
@@ -67,7 +74,7 @@ export class Lupa {
   private readonly options: Options;
   private readonly url: string;
   /** What visitors may refuse: ids and unsent events. */
-  private readonly store: Store;
+  private store: Store;
   /** The visitor's own yes or no, which has to be remembered either way. */
   private readonly choice = new Store(true);
   private queue: (Event | Tap)[] = [];
@@ -81,7 +88,7 @@ export class Lupa {
     if (!options.endpoint) throw new Error("Lupa needs an endpoint");
     this.options = options;
     this.url = `${options.endpoint.replace(/\/+$/, "")}/lupa.v1.CollectorService/Collect`;
-    this.store = new Store(options.persistence !== "memory");
+    this.store = new Store(this.remembered ?? !(options.persistence === "memory" || (options.persistence === "region" && mustAsk())));
     if (this.enabled) this.restoreQueue();
     this.listen();
     if (options.autoPageViews !== false) this.watchPages();
@@ -109,9 +116,41 @@ export class Lupa {
     this.add("identify", "identify");
   }
 
+  /** What the visitor answered: undefined until remember() or forget() was called. */
+  get remembered(): boolean | undefined {
+    const answer = this.choice.get("remember");
+    return answer === null ? undefined : answer === "yes";
+  }
+
+  /** With "region": whether this visitor still has to be asked, and answered with remember() or forget(). */
+  get shouldAsk(): boolean {
+    return this.options.persistence === "region" && this.enabled && this.remembered === undefined && mustAsk();
+  }
+
+  /** The visitor agrees to be recognised: keeps the random id in this browser from now on. */
+  remember(): void {
+    this.choice.set("remember", "yes");
+    const before = this.store;
+    this.store = new Store(true);
+    // This visit goes on as the same visitor, unless the browser already knows them.
+    if (!this.enabled || this.store.get("id")) return;
+    for (const key of ["id", "user", "session"]) {
+      const value = before.get(key);
+      if (value) this.store.set(key, value);
+    }
+  }
+
+  /** The visitor does not want to be recognised: deletes the id, and counts page loads only. */
+  forget(): void {
+    this.choice.set("remember", "no");
+    this.reset();
+    this.store.remove("queue");
+    this.store = new Store(false);
+  }
+
   /** Forgets the person and starts as a new visitor. Call it on sign-out. */
   reset(): void {
-    for (const key of ["id", "user", "session"]) this.store.remove(key);
+    for (const key of ["id", "since", "user", "session"]) this.store.remove(key);
   }
 
   /** Stops collecting, and deletes what is stored on this device. */
@@ -143,7 +182,7 @@ export class Lupa {
     const done = await this.post(batch);
     this.sending = false;
     if (done) {
-      this.forget(batch);
+      this.dequeue(batch);
       this.failures = 0;
     } else {
       this.failures++;
@@ -170,6 +209,7 @@ export class Lupa {
       user_id: this.store.get("user") ?? undefined,
       session_id: this.sessionId(),
       page: this.path ?? location.pathname,
+      identity: this.store.keeps("id") ? "kept" : "page",
       ...extra,
     });
   }
@@ -200,7 +240,7 @@ export class Lupa {
     }
   }
 
-  private forget(events: (Event | Tap)[]): void {
+  private dequeue(events: (Event | Tap)[]): void {
     const sent = new Set(events.map((e) => e.id));
     this.queue = this.queue.filter((e) => !sent.has(e.id));
   }
@@ -211,7 +251,7 @@ export class Lupa {
       // This may be the last chance to send, so do not wait for a send in progress.
       for (let i = 0; i < this.queue.length; i += BATCH) {
         const batch = this.queue.slice(i, i + BATCH);
-        void this.post(batch).then((done) => done && this.forget(batch));
+        void this.post(batch).then((done) => done && this.dequeue(batch));
       }
     });
     addEventListener("pagehide", () => {
@@ -277,10 +317,15 @@ export class Lupa {
   }
 
   private anonymousId(): string {
+    const now = Date.now();
+    const since = Number(this.store.get("since"));
     let id = this.store.get("id");
-    if (!id) {
+    if (!id || (since && now - since > MAX_ID_MS)) {
       id = uuid();
       this.store.set("id", id);
+      this.store.set("since", String(now));
+    } else if (!since) {
+      this.store.set("since", String(now)); // From a version that did not note it.
     }
     return id;
   }

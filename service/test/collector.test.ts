@@ -7,7 +7,7 @@ import { Code, ConnectError, createClient } from "@connectrpc/connect";
 import { createConnectTransport, createGrpcWebTransport } from "@connectrpc/connect-node";
 import type { Store } from "../src/clickhouse.ts";
 import { COLLECT_PATH } from "../src/collector.ts";
-import { CollectorService, CollectRequestSchema, EventType } from "../src/gen/lupa/v1/collector_pb.js";
+import { CollectorService, CollectRequestSchema, EventType, VisitorIdentity } from "../src/gen/lupa/v1/collector_pb.js";
 import { PER_ADDRESS } from "../src/limits.ts";
 import { CHROME, post, serve, testConfig } from "./helpers.ts";
 
@@ -56,7 +56,7 @@ test("the contract and the older JSON store the same rows", async (t) => {
   const headers = { "CF-IPCountry": "PT" };
   assert.equal((await send(base, bytes(batch({
     context: { ...context, appVersion: "1.4", osVersion: "18.2", sdkName: "lupa-swift", sdkVersion: "0.2.0" },
-    events: [{ id: "e", type: EventType.SCREEN, name: "screen_view", timestamp: timestampFromDate(at), anonymousId: "a", userId: "u", sessionId: "s", page: "Trips", referrer: "r.example", utm, window, properties }],
+    events: [{ id: "e", type: EventType.SCREEN, name: "screen_view", timestamp: timestampFromDate(at), anonymousId: "a", userId: "u", sessionId: "s", page: "Trips", referrer: "r.example", utm, window, identity: VisitorIdentity.KEPT, properties }],
     taps: [{ id: "t", timestamp: timestampFromDate(at), page: "Trips", x: 0, y: 0.25, window }],
   })), headers)).status, 200);
   assert.equal((await post(base, {
@@ -64,7 +64,7 @@ test("the contract and the older JSON store the same rows", async (t) => {
     sent_at: new Date().toISOString(),
     context: { ...context, app_version: "1.4", os_version: "18.2", sdk_name: "lupa-swift", sdk_version: "0.2.0" },
     events: [
-      { id: "e", type: "screen", name: "screen_view", timestamp: at.toISOString(), anonymous_id: "a", user_id: "u", session_id: "s", page: "Trips", referrer: "r.example", utm, window, properties },
+      { id: "e", type: "screen", name: "screen_view", timestamp: at.toISOString(), anonymous_id: "a", user_id: "u", session_id: "s", page: "Trips", referrer: "r.example", utm, window, identity: "kept", properties },
       { id: "t", type: "tap", timestamp: at.toISOString(), page: "Trips", x: 0, y: 0.25, window },
     ],
   }, headers)).status, 202);

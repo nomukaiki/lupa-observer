@@ -54,6 +54,16 @@ enum EventType {
   EVENT_TYPE_IDENTIFY = 4;
 }
 
+// How long the anonymous id lasts, which decides whether someone can be recognised.
+enum VisitorIdentity {
+  // From an SDK that does not say. Apps have always kept theirs.
+  VISITOR_IDENTITY_UNSPECIFIED = 0;
+  // Until it is reset or expires, so a later visit has the same one.
+  VISITOR_IDENTITY_KEPT = 1;
+  // Only while the page is open: the next page load has another one.
+  VISITOR_IDENTITY_PAGE = 2;
+}
+
 message Event {
   // Chosen by the SDK: a batch sent twice is stored once.
   string id = 1;
@@ -71,6 +81,7 @@ message Event {
   google.protobuf.Struct properties = 11;
   // The window as a page or screen was shown.
   Size window = 12;
+  VisitorIdentity identity = 13;
 }
 
 // In CSS pixels on the web and points on Apple platforms.

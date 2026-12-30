@@ -193,10 +193,10 @@ tbody tr + tr > * { border-top: 1px solid var(--grid); }
 .bars progress::-webkit-progress-value { background: var(--series); border-radius: 0 3px 3px 0; }
 .bars progress::-moz-progress-bar { background: var(--series); border-radius: 0 3px 3px 0; }
 
-.comparison { grid-column: 1 / -1; }
+.comparison, .returning { grid-column: 1 / -1; }
 .comparison .num { width: 84px; }
 .comparison table { min-width: 480px; }
-.comparison > p { margin: 8px 0 0; }
+.comparison > p, .returning > p { margin: 8px 0 0; }
 
 .message { max-width: 60ch; }
 #setup { margin-left: auto; }
@@ -280,7 +280,7 @@ pre { white-space: pre-wrap; overflow-wrap: anywhere; padding: 12px; background:
 
   .charts { grid-template-columns: repeat(auto-fit, minmax(420px, 1fr)); }
   .lists { grid-template-columns: repeat(auto-fit, minmax(max(300px, (100% - 36px) / 4), 1fr)); }
-  .comparison { grid-column: auto; }
+  .comparison, .returning { grid-column: auto; }
   .comparison .num { width: 64px; }
   .comparison table { min-width: 0; }
 

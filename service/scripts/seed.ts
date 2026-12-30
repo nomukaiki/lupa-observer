@@ -28,7 +28,8 @@ const SPOTS = [[0.5, 0.375, 6], [0.5, 0.165, 3], [0.5, 0.23, 2], [0.1, 0.06, 1]]
 
 for (const app of apps) {
   const web = !app.id.includes("ios");
-  const visitors = times(60, () => crypto.randomUUID());
+  // On the web one in four is not recognised, and is another visitor at each visit.
+  const visitors = times(60, (i) => ({ id: crypto.randomUUID(), kept: !web || i % 4 !== 0 }));
   for (let day = DAYS; day >= 0; day--) {
     const visits = 8 + Math.round(Math.random() * 10 + (DAYS - day) / 2);
     await Promise.all(times(visits, () => visit(web, app.writeKey, pick(visitors), day)));
@@ -36,13 +37,14 @@ for (const app of apps) {
   console.log(`Seeded ${app.name}`);
 }
 
-async function visit(web: boolean, writeKey: string, visitor: string, day: number): Promise<void> {
+async function visit(web: boolean, writeKey: string, visitor: { id: string; kept: boolean }, day: number): Promise<void> {
   const session = crypto.randomUUID();
   const start = Date.now() - day * 86_400_000 - Math.random() * (day === 0 ? 20 * 60_000 : 12 * 3_600_000);
   const event = <T extends object>(i: number, fields: T) => ({
     id: crypto.randomUUID(),
     timestamp: new Date(Math.min(Date.now(), start + i * 20_000)).toISOString(),
-    anonymous_id: visitor,
+    anonymous_id: visitor.kept ? visitor.id : session,
+    identity: visitor.kept ? "kept" : "page",
     session_id: session,
     ...fields,
   });

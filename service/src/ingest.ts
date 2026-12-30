@@ -41,6 +41,7 @@ export interface EventRow {
   sdk_version: string;
   window_width: number;
   window_height: number;
+  identity: string;
   properties: Record<string, string>;
 }
 
@@ -174,6 +175,7 @@ function toRow(event: Json, context: Json, offset: number, info: RequestInfo): E
     sdk_name: text(context.sdk_name, 32),
     sdk_version: text(context.sdk_version, 32),
     ...windowSize(event.window),
+    identity: event.identity === "kept" || event.identity === "page" ? event.identity : "",
     properties: properties(event.properties),
   };
 }

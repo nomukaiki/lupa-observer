@@ -27,7 +27,7 @@ before(async () => {
 });
 after(() => browser.close());
 
-async function site(t: TestContext, attributes = "") {
+async function site(t: TestContext, attributes = "", timezoneId = "Europe/London") {
   const state = { status: 200, batches: [] as Sent[], requests: [] as string[] };
   const server = createServer(async (req, res) => {
     if (req.url === COLLECT) {
@@ -44,7 +44,7 @@ async function site(t: TestContext, attributes = "") {
     }
   });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-  const context = await browser.newContext();
+  const context = await browser.newContext({ timezoneId });
   t.after(async () => {
     await context.close();
     server.closeAllConnections();
@@ -63,6 +63,9 @@ async function site(t: TestContext, attributes = "") {
   };
   return { state, page, base, events, seen };
 }
+
+/** A page sends what is left again when it closes, with the same id. */
+const different = (events: Sent[]) => [...new Map(events.map((e) => [e.id, e])).values()];
 
 const lupa = (page: Page, code: string) => page.evaluate(`window.lupa.${code}`);
 
@@ -147,7 +150,7 @@ describe("browser SDK", { concurrency: 4 }, () => {
     });
     assert.ok(Math.abs(Date.parse(timestamp) - Date.now()) < 20_000);
     assert.ok(Math.abs(Date.parse(state.batches[0]!.sent_at) - Date.now()) < 20_000);
-    assert.deepEqual(state.batches[0]!.context, { platform: "web", locale: "en-US", sdk_name: "lupa-web", sdk_version: "0.3.0" });
+    assert.deepEqual(state.batches[0]!.context, { platform: "web", locale: "en-US", sdk_name: "lupa-web", sdk_version: "0.4.0" });
   });
 
   test("what the script before this one left behind still goes out", async (t) => {
@@ -253,4 +256,67 @@ describe("browser SDK", { concurrency: 4 }, () => {
     await seen(1);
     assert.equal(await page.evaluate("localStorage.length"), 0);
   });
+
+  test("a visitor is recognised after remember(), and no longer after forget()", async (t) => {
+    const { page, base, seen, events } = await site(t, `data-persistence="memory"`);
+    const identity = (e: Sent) => String(e.identity).replace("VISITOR_IDENTITY_", "");
+    await page.goto(base);
+    assert.equal(await lupa(page, "remembered"), undefined);
+    const [before] = await seen(1);
+    assert.equal(identity(before!), "PAGE");
+    await lupa(page, "remember()");
+    await page.goto(`${base}/a`);
+    await page.goto(`${base}/b`);
+    await seen(3);
+    const kept = different(events()).slice(1);
+    assert.deepEqual(kept.map(identity), ["KEPT", "KEPT"]);
+    assert.deepEqual(kept.map((e) => e.anonymous_id), [before!.anonymous_id, before!.anonymous_id], "the visit goes on as the same visitor");
+    assert.equal(await lupa(page, "remembered"), true);
+
+    await lupa(page, "forget()");
+    assert.deepEqual(await page.evaluate("Object.keys(localStorage)"), ["lupa.remember"]);
+    await page.goto(`${base}/c`);
+    await seen(4);
+    const last = different(events()).at(-1)!;
+    assert.equal(identity(last), "PAGE");
+    assert.notEqual(last.anonymous_id, before!.anonymous_id);
+    assert.equal(await lupa(page, "remembered"), false);
+  });
+
+  test("a no comes before the site's own setting", async (t) => {
+    const { page, base, seen, events } = await site(t);
+    await page.goto(base);
+    await seen(1);
+    await lupa(page, "forget()");
+    await page.goto(`${base}/a`);
+    await seen(2);
+    const [first, second] = different(events());
+    assert.notEqual(first!.anonymous_id, second!.anonymous_id);
+    assert.deepEqual(await page.evaluate("Object.keys(localStorage)"), ["lupa.remember"]);
+  });
+
+  test("a kept id is replaced after 13 months", async (t) => {
+    const { page, base, seen, events } = await site(t);
+    await page.goto(base);
+    await page.evaluate(`localStorage.setItem("lupa.since", String(Date.now() - 394 * 86400000))`);
+    await page.goto(`${base}/a`);
+    await page.evaluate(`localStorage.setItem("lupa.since", String(Date.now() - 396 * 86400000))`);
+    await page.goto(`${base}/b`);
+    const [a, b, c] = (await seen(3).then(different)).map((e) => e.anonymous_id);
+    assert.equal(a, b);
+    assert.notEqual(b, c);
+  });
+
+  for (const [zone, asks] of [["Europe/Lisbon", true], ["Europe/London", false], ["America/New_York", false], ["UTC", true]] as const) {
+    test(`with "region", ${zone} is ${asks ? "asked first" : "recognised without a question"}`, async (t) => {
+      const { page, base, seen } = await site(t, `data-persistence="region"`, zone);
+      await page.goto(base);
+      await seen(1);
+      assert.equal(await lupa(page, "shouldAsk"), asks);
+      assert.equal(await page.evaluate("localStorage.length") === 0, asks);
+      await lupa(page, asks ? "remember()" : "forget()");
+      assert.equal(await lupa(page, "shouldAsk"), false);
+      assert.equal(await page.evaluate(`localStorage.getItem("lupa.id") !== null`), asks);
+    });
+  }
 });
