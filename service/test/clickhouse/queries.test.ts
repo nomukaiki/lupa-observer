@@ -122,7 +122,7 @@ test("a list of pages divides the web into a website and a web app, also what is
   assert.deepEqual(await count("ios"), [1, 1, 1], "a screen of the iPhone app is not the website's page of that name");
   assert.deepEqual((await overview(db, mine)).parts.map((p) => [p.id, p.users, p.views]), [["website", 2, 3], ["web-app", 1, 1], ["ios", 1, 1]]);
   assert.deepEqual(await count(""), [3, 5, 6], "someone in two of them is one person in the whole");
-  assert.deepEqual((await screens(db, { ...mine, part: "web-app" })).map((s) => s.page), ["/home"]);
+  assert.deepEqual((await screens(db, { ...mine, part: "web-app" })).pages.map((p) => p.page), ["/home"]);
   assert.equal((await live(db, { ...mine, part: "web-app" })).activeUsers, 1);
 
   await new Promise((resolve) => setTimeout(resolve, 5));
@@ -166,16 +166,17 @@ test("a screen has its numbers, what was done on it, and its picture", async (t)
   const jpeg = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x80]);
   assert.equal((await fetch(address, { method: "PUT", body: jpeg, headers })).status, 200);
 
-  const [trips, ...rest] = await screens(db, mine);
+  const shown = async () => (await screens(db, mine)).pages.flatMap((p) => p.screens);
+  const [trips, ...rest] = await shown();
   assert.deepEqual({ ...trips, picture: null }, {
-    page: "Trips", platform: "ios", layout: "phone", users: 1, views: 2, picture: null, leftOut: false,
+    page: "Trips", platform: "ios", layout: "phone", device: "phone", users: 1, views: 2, before: { users: 0, views: 0 }, seconds: 20, picture: null, leftOut: false,
     clicks: 3, heat: [[100, 1000, 2], [199, 0, 1]], sizes: [],
     actions: [{ name: "clicked", users: 1, events: 1 }, { name: "trip_added", users: 1, events: 1 }],
   });
   assert.ok(trips!.picture! > Date.now() - 60_000);
   assert.deepEqual(rest, [
-    { page: "Settings", platform: "ios", layout: "phone", clicks: 0, heat: [], users: 1, views: 1, actions: [{ name: "theme_changed", users: 1, events: 1 }], picture: null, leftOut: false, sizes: [] },
-    { page: "Trips", platform: "watchos", layout: "", clicks: 0, heat: [], users: 1, views: 1, actions: [], picture: null, leftOut: false, sizes: [] },
+    { page: "Settings", platform: "ios", layout: "phone", device: "phone", clicks: 0, heat: [], users: 1, views: 1, before: { users: 0, views: 0 }, seconds: 20, actions: [{ name: "theme_changed", users: 1, events: 1 }], picture: null, leftOut: false, sizes: [] },
+    { page: "Trips", platform: "watchos", layout: "", device: "watch", clicks: 0, heat: [], users: 1, views: 1, before: { users: 0, views: 0 }, seconds: null, actions: [], picture: null, leftOut: false, sizes: [] },
   ]);
 
   const stored = await fetch(address, { headers });
@@ -192,12 +193,37 @@ test("a screen has its numbers, what was done on it, and its picture", async (t)
   ]);
   assert.equal((await fetch(`${base}/v1/pictures?platform=watchos&page=Trips`, { method: "PUT", body: jpeg, headers: project })).status, 200);
   assert.deepEqual((await listed()).map((s) => s.picture !== null), [true, false, true]);
-  assert.ok((await screens(db, mine)).find((s) => s.platform === "watchos")!.picture);
+  assert.ok((await shown()).find((s) => s.platform === "watchos")!.picture);
 
   assert.equal((await fetch(address, { method: "DELETE", headers })).status, 200);
   assert.equal((await fetch(address, { headers })).status, 404);
-  const removed = (await screens(db, mine))[0]!;
+  const removed = (await shown())[0]!;
   assert.deepEqual([removed.picture, removed.leftOut], [null, true]);
+});
+
+test("a page is counted for each kind of device, once for the person who used two, and against the period before", async (t) => {
+  const own = { ...config, workspace: `test-${crypto.randomUUID()}` };
+  const mine = { ...filter, workspace: own.workspace };
+  const base = await serve(t, db, own);
+  const now = Date.now();
+  const visit = async (who: string, width: number, days: number, ...pages: [string, number][]) => {
+    const id = { anonymous_id: `${who}-${width}`, session_id: `${who}-${width}-${days}`, user_id: who };
+    const views = pages.map(([page, second]) =>
+      event({ ...id, type: "page", name: "page_view", page, window: { width, height: 800 }, timestamp: new Date(now - days * 24 * 3600_000 - 3600_000 + second * 1000).toISOString() }));
+    await post(base, batch(views, { context: { platform: "web" } }));
+  };
+  await visit("ana", 390, 1, ["/", 0], ["/about", 10]);
+  await visit("ana", 1440, 1, ["/", 0], ["/about", 40]);
+  await visit("ben", 1440, 2, ["/", 0], ["/", 60], ["/about", 2000]); // Away for longer than half an hour.
+  await visit("cem", 800, 8, ["/", 0], ["/old", 5]);
+
+  const { devices, pages } = await screens(db, mine);
+  const row = (use: { users: number; views: number; before: { users: number; views: number } }) => [use.users, use.views, use.before.users, use.before.views];
+  assert.deepEqual(Object.fromEntries(devices.map((d) => [d.device, row(d)])), {
+    "": [2, 7, 1, 2], desktop: [2, 5, 0, 0], phone: [1, 2, 0, 0], tablet: [0, 0, 1, 2],
+  });
+  assert.deepEqual(pages.map((p) => [p.page, ...row(p), p.seconds]), [["/", 2, 4, 1, 1, 40], ["/about", 2, 3, 0, 0, null]]);
+  assert.deepEqual(pages[0]!.screens.map((s) => [s.device, ...row(s), s.seconds]), [["desktop", 2, 3, 0, 0, 50], ["phone", 1, 1, 0, 0, 10]]);
 });
 
 test("clicks are kept apart by the size of the window, once there are enough", async (t) => {
@@ -217,13 +243,13 @@ test("clicks are kept apart by the size of the window, once there are enough", a
   await post(base, clicks(25, 0.4, wide));
   await post(base, clicks(19, 0.3, small));
   await post(base, clicks(2, 0.4)); // From an SDK that does not say.
-  const [desktop, phone] = (await screens(db, mine)).sort((a, b) => a.layout.localeCompare(b.layout));
+  const [desktop, phone] = (await screens(db, mine)).pages[0]!.screens.sort((a, b) => a.layout.localeCompare(b.layout));
   assert.deepEqual([desktop!.layout, desktop!.clicks, desktop!.heat, desktop!.sizes], ["desktop", 46, [[80, 1000, 27], [60, 1000, 19]], []]);
   assert.deepEqual([phone!.layout, phone!.actions.map((a) => a.name)], ["phone", ["joined"]]);
 
   await post(base, clicks(1, 0.3, small));
   await savePicture(db, { workspace: own.workspace, app: "ios", platform: "web", layout: "desktop-wide", page: "/" }, Buffer.from([0xff, 0xd8, 0xff]));
-  const { sizes } = (await screens(db, mine)).find((s) => s.layout === "desktop")!;
+  const { sizes } = (await screens(db, mine)).pages[0]!.screens.find((s) => s.layout === "desktop")!;
   assert.deepEqual(sizes.map((s) => [s.size, s.clicks, s.heat, s.picture !== null]), [["standard", 20, [[60, 1000, 20]], false], ["wide", 25, [[80, 1000, 25]], true]]);
   const listed = await pictureStates(db, own.workspace, "ios");
   assert.deepEqual(listed.map((s) => [s.layout, s.width, s.picture !== null]).sort(), [["desktop", 1280, false], ["desktop-wide", 1920, true], ["phone", 393, false]]);

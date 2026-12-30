@@ -1,16 +1,28 @@
-// The app's screens and pages, each with a picture of it, where people click on
-// it, and its numbers. Lupa takes the pictures of a website's pages itself, once,
+// The app's pages and screens: a table to compare them in, for all devices or one
+// kind, where each opens to show how it does on every kind of device, with a
+// picture and where people click on it. Lupa takes the pictures of a website's pages itself, once,
 // when it finds one without. The others are added here by whoever runs the app;
 // the SDKs never take any.
 import { compact, el } from "/chart.js";
 import { clicksNear, heatmap } from "/heat.js";
+import { morph } from "/morph.js";
 
 /** Enough to read a phone screenshot, or a website's page from top to bottom. */
 const MAX_WIDTH = 1280;
 const MAX_HEIGHT = 10_000;
 /** The server's own limit is 2 MB. */
 const MAX_BYTES = 1_900_000;
-const LAYOUTS = { phone: "phone", tablet: "tablet", desktop: "computer" };
+/** In the order they are always shown. The first three are the layouts too. */
+const DEVICES = { phone: "Phone", tablet: "Tablet", desktop: "Computer", watch: "Watch", tv: "TV", other: "Other" };
+/** As many as the server finds for each kind of device. */
+const MOST = 12;
+const COLUMNS = {
+  users: { title: "Users", value: (p) => p.users },
+  views: { title: "Views", value: (p) => p.views },
+  each: { title: "Views per user", short: "Per user", value: (p) => p.views / p.users },
+  seconds: { title: "Typical time", short: "Time", value: (p) => p.seconds ?? -1 },
+  clicks: { title: "Clicks", value: (p) => p.clicks },
+};
 /** Within a layout, by the width of the window: SMALL, LARGE and WIDE in the service's layouts.ts. */
 const SIZES = {
   phone: { small: "Small, up to 380", standard: "Standard", large: "Large, from 414" },
@@ -29,6 +41,13 @@ let added = {};
 const queue = [];
 const AT_ONCE = 2;
 let running = 0;
+
+/** What the person chose: a kind of device ("" is all), what to sort by, and the pages that are open. */
+let device = "";
+let sort = "users";
+const opened = new Set();
+/** What the section was last drawn from, to draw it again after a choice. */
+let last;
 
 function photograph(url, refresh) {
   if (underWay.has(url)) return;
@@ -55,8 +74,33 @@ async function work() {
   if (document.getElementById("screens-title")) await refresh();
 }
 
+function choose(change) {
+  change();
+  morph(document.querySelector(".screens"), pageTable(...last));
+}
+
 /** `refresh` loads the data again after a picture has changed. */
-export function screenCards({ id: app, camera }, screens, platforms, refresh) {
+export function pageTable({ id: app, camera }, { devices, pages }, platforms, period, refresh) {
+  last = [{ id: app, camera }, { devices, pages }, platforms, period, refresh];
+  const kinds = Object.keys(DEVICES).filter((kind) => devices.some((d) => d.device === kind && d.views > 0));
+  // Another app, or another period, may not have the kind chosen.
+  const only = kinds.length > 1 && kinds.includes(device) ? device : "";
+  const all = devices.find((d) => d.device === only);
+  const rows = pages
+    .map((page) => (only ? { ...page.screens.find((s) => s.device === only), screens: page.screens.filter((s) => s.device === only) } : page))
+    .filter(({ screens }) => screens.length > 0)
+    .map((page) => ({ ...page, id: `${app} ${page.platform} ${page.page}`, clicks: page.screens.reduce((sum, s) => sum + s.clicks, 0) }))
+    .slice(0, only ? undefined : MOST);
+  if (only) {
+    rows.sort((a, b) => b.users - a.users || b.views - a.views);
+    rows.splice(MOST);
+  }
+  const columns = Object.entries(COLUMNS).filter(([id]) => id !== "clicks" || rows.some((r) => r.clicks > 0));
+  const by = columns.some(([id]) => id === sort) ? sort : "users";
+  // Sorting keeps the order of equals, which is by users.
+  rows.sort((a, b) => COLUMNS[by].value(b) - COLUMNS[by].value(a));
+  const screens = rows.flatMap((r) => r.screens).sort((a, b) => b.users - a.users);
+
   // The server decides; this only keeps from offering what it would refuse.
   const reachable = (s) => camera && s.platform === "web" && s.page.startsWith("/") && !s.page.includes("/:");
   // The standard size is the layout's own picture, which is in the list already.
@@ -66,13 +110,13 @@ export function screenCards({ id: app, camera }, screens, platforms, refresh) {
     if (!each.picture && !each.leftOut && !tried.has(url)) photograph(url, refresh);
   }
   const left = wanted.filter((s) => underWay.has(address(app, s))).length;
-  const result = el("p", { class: "muted", role: "status" }, left > 0 ? `Lupa is taking screenshots of the website: ${left} to go.` : added.app === app ? added.text : "");
+  const result = el("p", { class: "muted", id: "screens-result", role: "status" }, left > 0 ? `Lupa is taking screenshots of the website: ${left} to go.` : added.app === app ? added.text : "");
   const addAll = async (files) => {
     const failed = [];
     for (const file of files) {
       const screen = screenFor(file.name, screens);
       try {
-        if (!screen) throw new Error("no screen here has that name");
+        if (!screen) throw new Error("no page here has that name");
         await send(address(app, screen), { method: "PUT", body: await shrink(file) });
       } catch (reason) {
         failed.push(`${file.name}: ${reason.message}.`);
@@ -83,15 +127,105 @@ export function screenCards({ id: app, camera }, screens, platforms, refresh) {
     if (status) status.textContent = added.text;
     if (failed.length < files.length) await refresh();
   };
-  result.id = "screens-result";
   // Handlers find their elements from the event: a refresh keeps the elements on the page and gives them new handlers.
   const input = el("input", { type: "file", accept: "image/*", multiple: true, hidden: true, onchange: (e) => pick(e.target, addAll) });
+
+  const everyOpen = rows.every((r) => opened.has(r.id));
+  const most = Math.max(...rows.map((r) => r.views));
+  const several = new Set(pages.map((p) => p.platform)).size > 1;
+  const row = (page, i) => {
+    const open = opened.has(page.id);
+    const place = several || page.platform !== "web" ? platforms[page.platform] ?? page.platform : "";
+    const first = page.screens.find((s) => s.picture);
+    const toggle = () => choose(() => (open ? opened.delete(page.id) : opened.add(page.id)));
+    const summary = el("tr", { role: "row", class: open ? "page open" : "page" },
+      el("td", { role: "cell", class: "thumb" }, first
+        ? el("button", { id: `page-${i}-picture`, type: "button", "aria-label": `Enlarge the screenshot of ${page.page}`, onclick: () => enlarge(app, first, `${page.page} on ${describe(first, platforms)}`, `${address(app, first)}&v=${first.picture}`) },
+          el("img", { src: `${address(app, first)}&v=${first.picture}`, alt: "" }))
+        : el("button", { id: `page-${i}-picture`, type: "button", class: "none", "aria-label": `Open ${page.page} to add a screenshot`, onclick: toggle })),
+      el("td", { role: "cell", class: "title" },
+        el("button", { id: `page-${i}`, type: "button", "aria-expanded": String(open), onclick: toggle }, el("span", {}, page.page)),
+        ...(place ? [el("span", { class: "muted" }, place)] : [])),
+      ...columns.map(([id, { title, short = title }]) => el("td", { role: "cell", class: "num", "data-label": short }, ...cell(id, page, all))),
+      el("td", { role: "cell", class: "split" }, ...split(page, most, Boolean(only))));
+    summary.key = page.id;
+    if (!open) return [summary];
+    const detail = el("tr", { role: "row", class: "detail" }, el("td", { role: "cell", colspan: columns.length + 3 },
+      el("div", { class: "cards" }, ...page.screens.toSorted((a, b) => inOrder(a) - inOrder(b)).map((screen) => card(app, screen, `screen-${i}-${screen.device}`, describe(screen, platforms), refresh, addAll, reachable(screen))))));
+    detail.key = `${page.id} detail`;
+    return [summary, detail];
+  };
+
   return el("section", { class: "screens", "aria-labelledby": "screens-title" },
     el("div", { class: "heading" },
-      el("h2", { id: "screens-title" }, "Screens and what people do on them"),
-      el("button", { id: "screens-add", type: "button", title: "Each file goes to the screen it is named after, such as Trips.png", onclick: (e) => e.currentTarget.closest("section").querySelector("input").click() }, "Add several screenshots")),
+      el("h2", { id: "screens-title" }, "Pages and screens"),
+      el("button", { id: "screens-open", type: "button", onclick: () => choose(() => rows.forEach((r) => (everyOpen ? opened.delete(r.id) : opened.add(r.id)))) }, everyOpen ? "Close all" : "Open all"),
+      el("button", { id: "screens-add", type: "button", title: "Each file goes to the page it is named after, such as Trips.png", onclick: (e) => e.currentTarget.closest("section").querySelector("input").click() }, "Add several screenshots")),
     input, result,
-    el("div", { class: "cards" }, ...screens.map((screen, i) => card(app, screen, i, describe(screen, platforms), refresh, addAll, reachable(screen)))));
+    ...(kinds.length > 1 ? [el("div", { class: "devices", role: "group", "aria-label": "Kind of device" }, ...["", ...kinds].map((kind) => deviceButton(kind, only, devices, period)))] : []),
+    el("div", { class: "card" }, el("table", { class: "ranking", role: "table" },
+      el("thead", { role: "rowgroup" }, el("tr", { role: "row" },
+        el("th", { scope: "col", role: "columnheader", colspan: 2 }, "Page or screen"),
+        ...columns.map(([id, { title }]) => el("th", { scope: "col", role: "columnheader", class: "num", "aria-sort": id === by && "descending" },
+          el("button", { id: `sort-${id}`, type: "button", title: `Sort by ${title.toLowerCase()}`, onclick: () => choose(() => { sort = id; }) }, title))),
+        el("th", { scope: "col", role: "columnheader", class: "split" }, only ? "Views" : "Views by device"))),
+      el("tbody", { role: "rowgroup" }, ...rows.flatMap(row)))),
+    el("p", { class: "muted" }, `${rows.length === MOST ? `The ${MOST} with the most users${only ? ` on this kind of device` : ""}. ` : ""}Changes are against the ${period} before. Typical time is the median from opening a page to opening the next one, so the last page of a visit does not count.`));
+}
+
+const inOrder = ({ device }) => Object.keys(DEVICES).indexOf(device);
+
+/** How one kind of device does overall. Pressing it shows the pages for that kind only. */
+function deviceButton(kind, only, devices, period) {
+  const use = devices.find((d) => d.device === kind);
+  const total = devices.find((d) => d.device === "").views;
+  return el("button", { id: `device-${kind || "all"}`, class: "card", type: "button", "aria-pressed": String(kind === only), onclick: () => choose(() => { device = kind; }) },
+    el("span", { class: "label" }, ...(kind ? [el("span", { class: `swatch ${kind}` })] : []), kind ? DEVICES[kind] : "All devices"),
+    el("strong", {}, compact(use.users), el("span", { class: "muted" }, use.users === 1 ? " user" : " users")),
+    el("span", { class: "more muted" }, against(use.users, use.before.users, `Against the ${period} before`), el("span", {}, kind ? `${percent(use.views, total)} of views` : `${compact(use.views)} views`)));
+}
+
+/** One number of a page, with what makes it easy to judge. */
+function cell(id, page, all) {
+  if (id === "users") return [strong(compact(page.users)), against(page.users, page.before.users)];
+  if (id === "views") return [strong(compact(page.views)), el("span", { class: "muted" }, `${percent(page.views, all.views)} of all`)];
+  if (id === "each") return [strong((page.views / page.users).toLocaleString("en", { maximumFractionDigits: 1 }))];
+  if (id === "seconds") return [strong(duration(page.seconds))];
+  return [strong(compact(page.clicks))];
+}
+
+const strong = (text) => el("strong", {}, text);
+
+/** Up or down against the period before. */
+function against(value, before, title) {
+  if (before === 0) return el("span", { class: "delta muted", title }, "New");
+  const percent = Math.round(((value - before) / before) * 100);
+  const [kind, sign] = percent > 0 ? ["up", "▲ "] : percent < 0 ? ["down", "▼ "] : ["", ""];
+  return el("span", { class: "delta", title }, el("span", { class: kind }, `${sign}${Math.abs(percent)}%`));
+}
+
+function percent(part, whole) {
+  const share = (part / whole) * 100;
+  return share > 0 && share < 1 ? "<1%" : `${Math.round(share)}%`;
+}
+
+function duration(seconds) {
+  if (seconds === null) return "–";
+  if (seconds < 10) return `${seconds.toFixed(1)} s`;
+  const whole = Math.round(seconds);
+  return whole < 60 ? `${whole} s` : `${Math.floor(whole / 60)} m ${whole % 60} s`;
+}
+
+/** A bar as long as the page's views, against the page with the most, divided by kind of device. */
+function split({ screens, views }, most, single) {
+  const parts = screens.toSorted((a, b) => inOrder(a) - inOrder(b));
+  const bar = el("span", { class: "bar", "aria-hidden": "true" }, ...parts.map((s) => {
+    const part = el("span", { class: s.device, title: `${DEVICES[s.device]}: ${s.views.toLocaleString("en")} views` });
+    part.style.flexGrow = s.views;
+    return part;
+  }));
+  bar.style.width = `${(views / most) * 100}%`;
+  return single ? [bar] : [bar, el("span", { class: "muted" }, parts.map((s) => `${DEVICES[s.device]} ${percent(s.views, views)}`).join(", "))];
 }
 
 /** Hands over the chosen files, and forgets them so that the same ones can be chosen again. */
@@ -103,7 +237,7 @@ function pick(input, take) {
 
 function describe(screen, platforms) {
   const platform = platforms[screen.platform] ?? screen.platform;
-  return screen.layout ? `${platform}, ${LAYOUTS[screen.layout]}` : platform;
+  return screen.layout ? `${platform}, ${DEVICES[screen.layout].toLowerCase()}` : platform;
 }
 
 /** With a `size`, the address of that size's own picture. */
@@ -129,8 +263,9 @@ async function send(url, options) {
   if (!response.ok) throw new Error((await response.json().catch(() => ({}))).error ?? `Error ${response.status}`);
 }
 
-function card(app, screen, i, device, refresh, addAll, reachable) {
-  const { page, users, views, clicks, actions, picture } = screen;
+/** `id`: where the card is, for the ids of its buttons. */
+function card(app, screen, id, device, refresh, addAll, reachable) {
+  const { page, users, views, before, seconds, clicks, actions, picture } = screen;
   const url = address(app, screen);
   const name = `${page} on ${device}`;
   const taking = underWay.has(url);
@@ -157,19 +292,19 @@ function card(app, screen, i, device, refresh, addAll, reachable) {
   const upload = (node, file) => file && change(node, async () => ({ method: "PUT", body: await shrink(file) }));
 
   const input = el("input", { type: "file", accept: "image/*", hidden: true, onchange: (e) => pick(e.target, ([file]) => upload(e.target.closest("article"), file)) });
-  const choose = (e) => e.currentTarget.closest("article").querySelector("input").click();
+  const browse = (e) => e.currentTarget.closest("article").querySelector("input").click();
   const placeholder = () => {
     if (taking) return el("div", { class: "add muted" }, "Taking a screenshot…");
     if (reachable) {
-      return el("button", { class: "add", id: `screen-${i}-take`, type: "button", "aria-label": `Take a screenshot of ${name}`, onclick: take },
+      return el("button", { class: "add", id: `${id}-take`, type: "button", "aria-label": `Take a screenshot of ${name}`, onclick: take },
         "Take a screenshot", el("span", { class: "muted" }, "or drop one here"));
     }
-    return el("button", { class: "add", id: `screen-${i}-add`, type: "button", "aria-label": `Add a screenshot of ${name}`, onclick: choose },
+    return el("button", { class: "add", id: `${id}-add`, type: "button", "aria-label": `Add a screenshot of ${name}`, onclick: browse },
       "Add a screenshot", el("span", { class: "muted" }, clicks > 0 ? "to see where people click" : "or drop one here"));
   };
   const source = `${url}&v=${picture}`;
   const shown = picture
-    ? el("button", { class: "shot", id: `screen-${i}-open`, type: "button", "aria-label": `Enlarge ${name}`, onclick: () => enlarge(app, screen, name, source) }, pictureWithHeat({ ...screen, ...standard(screen) }, name, source))
+    ? el("button", { class: "shot", id: `${id}-open`, type: "button", "aria-label": `Enlarge ${name}`, onclick: () => enlarge(app, screen, name, source) }, pictureWithHeat({ ...screen, ...standard(screen) }, name, source))
     : placeholder();
 
   const node = el("article", {
@@ -184,9 +319,9 @@ function card(app, screen, i, device, refresh, addAll, reachable) {
       else upload(event.currentTarget, files[0]);
     },
   },
-    el("div", {}, el("h3", {}, page), el("span", { class: "muted" }, device)),
+    el("h3", {}, el("span", { class: `swatch ${screen.device}` }), device),
     shown, input, error,
-    el("div", { class: "figures" }, figure("Users", users), figure("Views", views), ...(clicks > 0 ? [figure("Clicks", clicks)] : [])));
+    el("div", { class: "figures" }, figure("Users", compact(users), against(users, before.users)), figure("Views", compact(views)), figure("Typical time", duration(seconds)), ...(clicks > 0 ? [figure("Clicks", compact(clicks))] : [])));
   node.key = url;
   if (actions.length > 0) {
     node.append(el("table", {},
@@ -195,15 +330,15 @@ function card(app, screen, i, device, refresh, addAll, reachable) {
   }
   if (picture) {
     node.append(el("div", { class: "actions" },
-      ...(reachable ? [el("button", { id: `screen-${i}-again`, type: "button", disabled: taking, "aria-label": `Retake the screenshot of ${name}`, onclick: take }, taking ? "Taking…" : "Retake")] : []),
-      el("button", { id: `screen-${i}-replace`, type: "button", "aria-label": `Replace the screenshot of ${name}`, onclick: choose }, "Replace"),
-      el("button", { id: `screen-${i}-remove`, type: "button", "aria-label": `Remove the screenshot of ${name}`, onclick: (e) => change(e.currentTarget.closest("article"), async () => ({ method: "DELETE" })) }, "Remove")));
+      ...(reachable ? [el("button", { id: `${id}-again`, type: "button", disabled: taking, "aria-label": `Retake the screenshot of ${name}`, onclick: take }, taking ? "Taking…" : "Retake")] : []),
+      el("button", { id: `${id}-replace`, type: "button", "aria-label": `Replace the screenshot of ${name}`, onclick: browse }, "Replace"),
+      el("button", { id: `${id}-remove`, type: "button", "aria-label": `Remove the screenshot of ${name}`, onclick: (e) => change(e.currentTarget.closest("article"), async () => ({ method: "DELETE" })) }, "Remove")));
   }
   return node;
 }
 
-function figure(label, value) {
-  return el("div", {}, el("strong", {}, compact(value)), el("span", { class: "muted" }, label));
+function figure(label, value, ...more) {
+  return el("div", {}, el("span", { class: "muted" }, label), strong(value), ...more);
 }
 
 function pictureWithHeat({ layout, clicks, heat }, name, source) {

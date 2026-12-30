@@ -1,7 +1,7 @@
 import type { Params, Store } from "./clickhouse.ts";
 import { APPLICATION, applicationOf } from "./applications.ts";
 import type { AppConfig } from "./config.ts";
-import { LAYOUT, pictureLayout, SIZE, WIDTHS } from "./layouts.ts";
+import { DEVICE, LAYOUT, pictureLayout, SIZE, WIDTHS } from "./layouts.ts";
 import { listPictures } from "./pictures.ts";
 
 export const RANGES = { "24h": 1, "7d": 7, "30d": 30, "90d": 90 } as const;
@@ -71,14 +71,41 @@ export interface AppSummary {
   origins: string[];
 }
 
+/** How much pages or screens were used, and how much in the period before. */
+interface Use {
+  users: number;
+  views: number;
+  before: { users: number; views: number };
+}
+
+export interface Pages {
+  /** All pages together, by kind of device, "" being all of them. Someone with two devices counts in both, and once in "". */
+  devices: (Use & { device: string })[];
+  pages: PageUse[];
+}
+
+/** One page or screen of the app on one platform. */
+export interface PageUse extends Use {
+  page: string;
+  platform: string;
+  /**
+   * How long it was open, in seconds: the median from opening it to opening the next one.
+   * Null when nobody opened another one after it, since nothing says when it was left.
+   */
+  seconds: number | null;
+  /** On each kind of device that showed it, the one with the most views first. */
+  screens: Screen[];
+}
+
 /** One screen or page as one kind of device shows it, and what people do while it is showing. */
-export interface Screen {
+export interface Screen extends Use {
   page: string;
   platform: string;
   /** "phone", "tablet" or "desktop"; empty where the platform has one shape only. */
   layout: string;
-  users: number;
-  views: number;
+  /** The layout, or "desktop", "watch", "tv" or "other" by the platform. */
+  device: string;
+  seconds: number | null;
   actions: Row[];
   /** When its picture was stored; null without one. */
   picture: number | null;
@@ -107,7 +134,10 @@ const DIMENSIONS = {
 export type Dimension = keyof typeof DIMENSIONS;
 
 const TOP = 10;
-const TOP_SCREENS = 12;
+/** On all devices together, and on each kind. */
+const TOP_PAGES = 12;
+/** Someone who opens the next page later than this has been away in between. */
+const AWAY_SECONDS = 1800;
 const TOP_ACTIONS = 3;
 /** Fine enough for a button, also on a page many times taller than it is wide. dashboard's heat.js has the same. */
 const HEAT_COLUMNS = 200;
@@ -215,9 +245,10 @@ export async function overview(store: Store, filter: Filter): Promise<Overview> 
 }
 
 type Place = Pick<Screen, "page" | "platform" | "layout">;
+type Counted = Pick<Use, "users" | "views"> & { users_before: number; views_before: number };
 
-/** The most used screens, each with its most used actions and its picture. */
-export async function screens(store: Store, filter: Filter): Promise<Screen[]> {
+/** The most used pages and screens, on each kind of device with the most used actions and the picture. */
+export async function screens(store: Store, filter: Filter): Promise<Pages> {
   const params: Params = {
     workspace: filter.workspace,
     app: filter.app,
@@ -228,12 +259,45 @@ export async function screens(store: Store, filter: Filter): Promise<Screen[]> {
   const { since } = period(filter.range);
   const top = `
     top AS (
-      SELECT page, platform, ${LAYOUT} AS layout, uniqExact(person) AS users, count() AS views
-      FROM e WHERE event_time >= ${since} AND event_type IN ('page', 'screen') AND page != ''
-      GROUP BY page, platform, layout ORDER BY users DESC, views DESC, page, platform, layout LIMIT ${TOP_SCREENS}
+      SELECT DISTINCT page, platform FROM (
+        SELECT page, platform, ${DEVICE} AS device, uniqExact(person) AS users, count() AS views
+        FROM e WHERE event_time >= ${since} AND event_type IN ('page', 'screen') AND page != ''
+        GROUP BY GROUPING SETS ((page, platform, device), (page, platform))
+        ORDER BY users DESC, views DESC, page, platform LIMIT ${TOP_PAGES} BY device
+      )
     )`;
-  const [found, actions, spots, pictures] = await Promise.all([
-    store.query<Pick<Screen, "page" | "platform" | "layout" | "users" | "views">>(`WITH ${PEOPLE}, ${top} SELECT * FROM top ORDER BY users DESC, views DESC, page, platform, layout`, params),
+  // This period and the one before, up to the same time of day, as in overview().
+  const seen = `
+    seen AS (
+      SELECT page, platform, person, ${LAYOUT} AS layout, ${DEVICE} AS device, event_time >= ${since} AS recent,
+             dateDiff('millisecond', event_time, leadInFrame(event_time) OVER (
+               PARTITION BY platform, anonymous_id, session_id ORDER BY event_time
+               ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING)) / 1000 AS open_for
+      FROM e
+      WHERE event_type IN ('page', 'screen') AND page != '' AND event_time >= ${since} - INTERVAL {days:UInt16} DAY
+        AND (recent OR event_time < now() - INTERVAL {days:UInt16} DAY)
+    )`;
+  const use = `
+    uniqExactIf(person, recent) AS users, countIf(recent) AS views,
+    uniqExactIf(person, NOT recent) AS users_before, countIf(NOT recent) AS views_before`;
+  // Without a next page the difference is far below zero.
+  const timed = `recent AND open_for >= 0 AND open_for <= ${AWAY_SECONDS}`;
+  const [devices, found, actions, spots, pictures] = await Promise.all([
+    store.query<Counted & { device: string }>(
+      `WITH ${PEOPLE}, ${seen} SELECT device, ${use} FROM seen GROUP BY GROUPING SETS ((device), ()) HAVING users + users_before > 0 ORDER BY users DESC, device`,
+      params,
+    ),
+    // A row for each page, with an empty device, and one for each kind of device it was shown on.
+    store.query<Counted & Place & { device: string; seconds: number | null }>(
+      `WITH ${PEOPLE}, ${top}, ${seen}
+       SELECT page, platform, layout, device, ${use},
+              if(countIf(${timed}) = 0, NULL, round(quantileExactInclusiveIf(0.5)(open_for, ${timed}), 1)) AS seconds
+       FROM seen WHERE (page, platform) IN (SELECT page, platform FROM top)
+       GROUP BY GROUPING SETS ((page, platform, layout, device), (page, platform))
+       HAVING users > 0
+       ORDER BY users DESC, views DESC, page, platform, device`,
+      params,
+    ),
     // Where an app does not say on which screen something was done, that is the
     // last one shown before it in the same session. The Swift SDK sends app_open by itself.
     store.query<Row & Place>(
@@ -251,7 +315,7 @@ export async function screens(store: Store, filter: Filter): Promise<Screen[]> {
          FROM e WHERE event_time >= ${since}
        )
        SELECT shown AS page, platform, layout, event_name AS name, uniqExact(person) AS users, count() AS events
-       FROM placed WHERE event_type = 'track' AND event_name != 'app_open' AND (shown, platform, layout) IN (SELECT page, platform, layout FROM top)
+       FROM placed WHERE event_type = 'track' AND event_name != 'app_open' AND (shown, platform) IN (SELECT page, platform FROM top)
        GROUP BY shown, platform, layout, name ORDER BY users DESC, events DESC, name
        LIMIT ${TOP_ACTIONS} BY shown, platform, layout`,
       params,
@@ -263,7 +327,7 @@ export async function screens(store: Store, filter: Filter): Promise<Screen[]> {
               count() AS n, sum(count()) OVER (PARTITION BY page, platform, layout, size) AS total
        FROM taps FINAL
        WHERE workspace_id = {workspace:String} AND app_id = {app:String} AND hour >= ${since}
-         AND (page, platform, layout) IN (SELECT page, platform, layout FROM top)
+         AND (page, platform) IN (SELECT page, platform FROM top)
        GROUP BY page, platform, layout, size, cx, cy
        ORDER BY n DESC, cy, cx LIMIT ${HEAT_SPOTS} BY page, platform, layout, size`,
       params,
@@ -271,7 +335,8 @@ export async function screens(store: Store, filter: Filter): Promise<Screen[]> {
     listPictures(store, filter.workspace, filter.app),
   ]);
   const same = (a: Place) => (b: Place) => a.page === b.page && a.platform === b.platform && a.layout === b.layout;
-  return found.map((screen) => {
+  const shown = found.filter(({ device }) => device !== "").map((row): Screen => {
+    const screen = { page: row.page, platform: row.platform, layout: row.layout };
     const pictured = (layout: string) => {
       const stored = pictures.find(same({ ...screen, layout }));
       return { picture: stored?.bytes ? stored.version : null, leftOut: stored?.bytes === 0 };
@@ -284,6 +349,9 @@ export async function screens(store: Store, filter: Filter): Promise<Screen[]> {
     const enough = sizes.filter(({ size, clicks }) => size !== "" && clicks >= MIN_SIZE_CLICKS);
     return {
       ...screen,
+      device: row.device,
+      seconds: row.seconds,
+      ...compared(row),
       clicks: sizes.reduce((sum, { clicks }) => sum + clicks, 0),
       heat: together(sizes.map(({ heat }) => heat)),
       sizes: enough.length > 1 ? enough.map((s) => ({ ...s, ...pictured(pictureLayout(screen.layout, s.size)) })) : [],
@@ -291,7 +359,19 @@ export async function screens(store: Store, filter: Filter): Promise<Screen[]> {
       ...pictured(screen.layout),
     };
   });
+  return {
+    devices: devices.map((row) => ({ device: row.device, ...compared(row) })),
+    pages: found.filter(({ device }) => device === "").map((row) => ({
+      page: row.page,
+      platform: row.platform,
+      seconds: row.seconds,
+      ...compared(row),
+      screens: shown.filter((s) => s.page === row.page && s.platform === row.platform).sort((a, b) => b.views - a.views),
+    })),
+  };
 }
+
+const compared = ({ users, views, users_before, views_before }: Counted): Use => ({ users, views, before: { users: users_before, views: views_before } });
 
 /** One heatmap out of several, the busiest places first. */
 function together(heats: Spot[][]): Spot[] {
