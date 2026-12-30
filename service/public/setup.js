@@ -11,7 +11,8 @@ const chosen = { clicks: false, pictures: true, only: false };
 function setup(app, part, prefix, open = false) {
   const about = { ...app, types: promptTypes(app, part) };
   const text = el("code");
-  const details = el("details", { open }, el("summary", {}, "Read the prompt"), el("pre", {}, text));
+  // A wide window has room for it beside the choices.
+  const details = el("details", { class: "read", open: open || matchMedia("(min-width: 1600px)").matches }, el("summary", {}, "Read the prompt"), el("pre", {}, text));
   const status = el("span", { role: "status", class: "muted" });
   const write = () => {
     text.textContent = open && chosen.only ? screenshotPrompt(about, location.origin) : setupPrompt(about, location.origin, chosen);
@@ -52,7 +53,7 @@ function setup(app, part, prefix, open = false) {
 export function waiting(app, part = "") {
   const types = promptTypes(app, part);
   const snippet = `<script defer src="${location.origin}/lupa.js" data-write-key="${app.writeKey}"></script>`;
-  const section = el("section", { class: "card message" },
+  const section = el("section", { class: "card message waiting" },
     el("h2", {}, part ? `Nothing from the ${applicationName(part)} of ${app.name} yet` : `Nothing from ${app.name} yet`),
     setup(app, part, "waiting"),
     el("details", {}, el("summary", {}, "Add it by hand"),

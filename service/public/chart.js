@@ -2,7 +2,6 @@
 // numbers as a table. Text goes in with textContent, because names come from apps.
 
 const SVG = "http://www.w3.org/2000/svg";
-const HEIGHT = 200;
 const PAD = { top: 10, right: 12, bottom: 24, left: 44 };
 
 export function el(tag, attributes = {}, ...children) {
@@ -33,6 +32,9 @@ function set(node, attributes) {
 
 export const compact = (n) =>
   n < 10_000 ? n.toLocaleString("en") : new Intl.NumberFormat("en", { notation: "compact", maximumFractionDigits: 1 }).format(n);
+
+/** Taller where it is wide, so that a rise looks as steep as it does on a small screen. */
+const heightFor = (width) => Math.round(Math.min(320, Math.max(200, width * 0.27)));
 
 /** The top of the axis and its step: 1, 2 or 5 times a power of ten, whole numbers only. */
 export function axis(max) {
@@ -72,12 +74,13 @@ export function lineChart(title, unit, points) {
 
 function draw(plot, title, unit, points, width) {
   const { step, top } = axis(Math.max(...points.map((p) => p.value)));
+  const height = heightFor(width);
   const right = width - PAD.right;
-  const base = HEIGHT - PAD.bottom;
+  const base = height - PAD.bottom;
   const x = (i) => PAD.left + (points.length === 1 ? 0 : (i / (points.length - 1)) * (right - PAD.left));
   const y = (v) => base - (v / top) * (base - PAD.top);
 
-  const root = svg("svg", { viewBox: `0 0 ${width} ${HEIGHT}`, role: "img", tabindex: 0, "aria-label": `${title}. Use the arrow keys to read values.` });
+  const root = svg("svg", { viewBox: `0 0 ${width} ${height}`, height, role: "img", tabindex: 0, "aria-label": `${title}. Use the arrow keys to read values.` });
   for (let v = 0; v <= top; v += step) {
     root.append(
       svg("line", { class: v === 0 ? "base" : "grid", x1: PAD.left, x2: right, y1: y(v), y2: y(v) }),
@@ -89,7 +92,7 @@ function draw(plot, title, unit, points, width) {
     // Counted from the end, so that today always has its label.
     if ((points.length - 1 - i) % every !== 0) return;
     const anchor = i === points.length - 1 ? "end" : i === 0 ? "start" : "middle";
-    root.append(svg("text", { x: x(i), y: HEIGHT - 6, "text-anchor": anchor }, p.label));
+    root.append(svg("text", { x: x(i), y: height - 6, "text-anchor": anchor }, p.label));
   });
 
   const line = points.map((p, i) => `${i ? "L" : "M"}${x(i)},${y(p.value)}`).join("");

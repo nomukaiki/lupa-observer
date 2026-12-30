@@ -56,8 +56,9 @@ function engine(name, data, range, when) {
       tile("Times shown", current.impressions, previous.impressions, range, compact),
       tile("Clicked when shown", rate(current), rate(previous), range, percent),
       ...(current.position === null && previous.position === null ? [] : [tile("Average position", current.position, previous.position, range, place, true)])),
-    el("div", { class: "charts" }, lineChart(`Clicks from ${name}`, "Clicks", points("clicks")), lineChart(`Times shown in ${name}`, "Times shown", points("impressions"))),
-    el("div", { class: "lists" }, top("Searches", data.queries, (n) => n), top("Pages in results", data.pages, pathOf)),
+    el("div", { class: "engine" },
+      el("div", { class: "charts" }, lineChart(`Clicks from ${name}`, "Clicks", points("clicks")), lineChart(`Times shown in ${name}`, "Times shown", points("impressions"))),
+      el("div", { class: "lists" }, top("Searches", data.queries, (n) => n), top("Pages in results", data.pages, pathOf))),
   ];
 }
 

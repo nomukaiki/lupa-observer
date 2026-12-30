@@ -362,4 +362,65 @@ describe("an open dashboard", { concurrency: 4 }, () => {
     assert.equal(await page.locator("main tbody tr").nth(1).locator("td").nth(3).textContent(), "31");
     assert.match((await page.locator("main [data-ago]").first().textContent())!, /^2\d s ago$/);
   });
+
+  test("a wide window shows more side by side, and can be resized while new data keeps coming in", async (t) => {
+    const { page, state, pass, quiet } = await open(t);
+    state.parts = ["website", "ios"];
+    state.screens = Array.from({ length: 12 }, (_, i) => [`/page-${i}`, 20 - i]);
+    const resize = async (width: number) => {
+      await page.setViewportSize({ width, height: 700 });
+      await quiet();
+    };
+    const box = async (selector: string, nth = 0) => (await page.locator(selector).nth(nth).boundingBox())!;
+    const sideways = () => page.evaluate("document.documentElement.scrollWidth - innerWidth");
+    await resize(2560);
+    state.views++;
+    await pass(5);
+    assert.equal((await box(".comparison")).y, (await box(".charts > :last-child")).y);
+    assert.equal((await box(".screen", 5)).y, (await box(".screen")).y);
+    assert.ok((await box(".screen", 6)).y > (await box(".screen")).y);
+    assert.ok((await box("main")).x + (await box("main")).width > 2500);
+
+    await page.locator(".charts summary").first().click();
+    await page.evaluate("scrollTo(0, 500)");
+    state.views++;
+    await pass(5);
+    assert.equal(await page.evaluate("scrollY"), 500);
+    assert.notEqual(await page.locator(".charts details").first().getAttribute("open"), null);
+
+    for (const width of [2560, 1920, 1600, 1200, 390]) {
+      await resize(width);
+      state.views++;
+      await pass(5);
+      assert.equal(await sideways(), 0, `${width} wide`);
+      const { width: plot, height } = await box(".plot");
+      assert.equal(await page.locator(".plot svg").first().getAttribute("viewBox"), `0 0 ${Math.round(plot)} ${Math.round(height)}`);
+      // Clicks are drawn over the picture, so both have to cover the same place.
+      assert.deepEqual(await box(".picture .heat"), await box(".picture img"));
+    }
+    assert.ok((await box(".comparison")).y < (await box(".charts > :last-child")).y);
+  });
+
+  test("a wide window shows the apps as cards, which are still a table to a screen reader", async (t) => {
+    const { page } = await open(t, "/");
+    await page.setViewportSize({ width: 2560, height: 700 });
+    const row = page.getByRole("table").getByRole("row", { name: "iOS app" });
+    assert.equal(await row.getByRole("cell").count(), 5);
+    const tops = await page.locator(".apps tbody tr").evaluateAll((rows) => rows.map((r) => r.getBoundingClientRect().top));
+    assert.equal(tops.length, 3);
+    assert.equal(new Set(tops).size, 1);
+  });
+
+  test("an app without data has its prompt open where there is room beside it", async (t) => {
+    const { page, pass } = await open(t, "/?app=none");
+    const read = page.locator(".waiting .read");
+    assert.equal(await read.getAttribute("open"), null);
+    await page.setViewportSize({ width: 2560, height: 700 });
+    await page.reload();
+    await read.waitFor();
+    await pass(5);
+    assert.notEqual(await read.getAttribute("open"), null);
+    const copy = (await page.locator("#waiting-copy").boundingBox())!;
+    assert.ok((await read.boundingBox())!.x > copy.x + copy.width);
+  });
 });
