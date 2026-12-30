@@ -26,7 +26,7 @@ async function open(t: TestContext, address = "/?app=site") {
   t.after(() => assert.deepEqual(errors, []));
 
   /** What the server knows. `views` of the screens are by page, most used first. */
-  const state = { views: 10, other: 1, status: 200, wide: null as number | null, screens: [["/", 7], ["/about", 3]] as [string, number][], asked: [] as string[], parts: [] as string[], types: [] as string[], website: [] as string[], params: "", added: [] as string[], refuse: "" };
+  const state = { views: 10, other: 1, status: 200, wide: null as number | null, screens: [["/", 7], ["/about", 3]] as [string, number][], phones: {} as Record<string, number>, asked: [] as string[], parts: [] as string[], types: [] as string[], website: [] as string[], params: "", added: [] as string[], refuse: "" };
   const day = (n: number) => `2026-12-${String(n).padStart(2, "0")}`;
   const answers: Record<string, () => unknown> = {
     changes: () => ({ site: `events ${state.views}`, ios: `events ${state.other}` }),
@@ -46,9 +46,20 @@ async function open(t: TestContext, address = "/?app=site") {
         breakdowns: Object.fromEntries(["event", "page", "referrer", "country", "os", "browser", "device", "app_version"].map((d) => [d, [{ name: `${d} name`, users: state.views, events: state.views }]])),
       };
     },
-    screens: () => state.screens.map(([path, views]) => ({ page: path, platform: "web", layout: "desktop", users: views, views, clicks: views, heat: [[50, 50, views]], actions: [], picture: 1, leftOut: false,
-      sizes: path === "/about" ? [{ size: "standard", clicks: 40, heat: [[50, 50, 40]], picture: null, leftOut: false }, { size: "wide", clicks: 60, heat: [[90, 50, 60]], picture: state.wide, leftOut: false }] : [],
-    })),
+    screens: () => {
+      const use = (views: number, before = views) => ({ users: views, views, before: { users: before, views: before } });
+      const pages = state.screens.map(([path, views], i) => {
+        const shown = (device: string, views: number) => ({ page: path, platform: "web", layout: device, device, ...use(views), seconds: 10 * (i + 1), clicks: views, heat: [[50, 50, views]], actions: [], picture: 1, leftOut: false, sizes: [] as object[] });
+        const desktop = { ...shown("desktop", views),
+          sizes: path === "/about" ? [{ size: "standard", clicks: 40, heat: [[50, 50, 40]], picture: null, leftOut: false }, { size: "wide", clicks: 60, heat: [[90, 50, 60]], picture: state.wide, leftOut: false }] : [],
+        };
+        const phone = state.phones[path];
+        const screens = phone ? [desktop, shown("phone", phone)] : [desktop];
+        return { page: path, platform: "web", ...use(views + (phone ?? 0), 2), seconds: i === 0 ? null : 65, screens };
+      });
+      const sum = (device?: string) => pages.flatMap((p) => p.screens).filter((s) => !device || s.device === device).reduce((n, s) => n + s.views, 0);
+      return { pages, devices: ["", "desktop", "phone"].map((device) => ({ device, ...use(sum(device)) })).filter((d) => d.views > 0) };
+    },
   };
   await page.route("**/api/**", async (route) => {
     const what = new URL(route.request().url()).pathname.replace("/api/", "");
@@ -92,6 +103,8 @@ async function open(t: TestContext, address = "/?app=site") {
   return { page, state, pass, quiet };
 }
 
+/** Opens every page in the table, so that its screenshots and buttons show. */
+const openAll = (page: Page) => page.getByRole("button", { name: "Open all" }).click();
 const views = (page: Page) => page.locator(".tile", { hasText: "Page and screen views" }).locator(".value");
 
 describe("an open dashboard", { concurrency: 4 }, () => {
@@ -116,6 +129,7 @@ describe("an open dashboard", { concurrency: 4 }, () => {
 
   test("a refresh leaves alone what the person is doing", async (t) => {
     const { page, state, pass } = await open(t);
+    await openAll(page);
     await page.locator("details summary").nth(1).click();
     await page.locator(".plot svg").nth(1).focus();
     await page.keyboard.press("ArrowLeft");
@@ -125,7 +139,7 @@ describe("an open dashboard", { concurrency: 4 }, () => {
     await page.evaluate(`{
       scrollTo(0, 300);
       window.marked = { image: document.querySelector(".picture img"), card: document.querySelector(".screen") };
-      getSelection().selectAllChildren(marked.card.querySelector("h3"));
+      getSelection().selectAllChildren(document.querySelector("#page-0 span"));
     }`);
     state.views = 12;
     // The order changes too: the marked card is now the second.
@@ -136,7 +150,7 @@ describe("an open dashboard", { concurrency: 4 }, () => {
     assert.equal(await page.locator("details").nth(1).getAttribute("open"), "");
     assert.equal(await page.locator("details").nth(1).locator("tbody tr").last().locator(".num").textContent(), "12");
     assert.equal(await reading.innerText(), "5\nViews, 6 Dec");
-    assert.deepEqual(await page.locator(".screen h3").allTextContents(), ["/about", "/"]);
+    assert.deepEqual(await page.locator(".ranking .title button").allTextContents(), ["/about", "/"]);
     assert.deepEqual(await page.evaluate(`(({ image, card }) =>
       [scrollY, document.activeElement.localName, card === document.querySelectorAll(".screen")[1], card.contains(image), card.querySelectorAll(".heat").length, String(getSelection())]
     )(marked)`), [300, "svg", true, true, 1, "/"]);
@@ -149,8 +163,44 @@ describe("an open dashboard", { concurrency: 4 }, () => {
     assert.ok(await page.locator("dialog").isVisible());
   });
 
+  test("pages are compared by any number, for all devices or one kind, while new data keeps coming in", async (t) => {
+    const { page, state, pass } = await open(t);
+    state.screens = [["/", 40], ["/about", 30], ["/join", 5]];
+    state.phones = { "/about": 2, "/join": 20 };
+    state.views++;
+    await pass(5);
+    const names = () => page.locator(".ranking .title button").allInnerTexts();
+    const numbers = (nth: number) => page.locator(".ranking .page").nth(nth).locator(".num strong").allInnerTexts();
+    assert.deepEqual(await names(), ["/", "/about", "/join"]);
+    assert.deepEqual(await numbers(0), ["40", "40", "1", "–", "40"], "no time where nobody went on to another page");
+    assert.match(await page.locator(".ranking .page").nth(1).innerText(), /▲ 1500%[^]*33% of all[^]*1 m 5 s[^]*Phone 6%, Computer 94%/);
+    assert.equal(await page.locator(".screen").count(), 0);
+
+    await page.click("#device-phone");
+    assert.deepEqual(await names(), ["/join", "/about"], "only the pages phones have shown, the most used first");
+    assert.deepEqual(await numbers(0), ["20", "20", "1", "30 s", "20"]);
+    await page.click("#page-0");
+    assert.deepEqual(await page.locator(".screen h3").allInnerTexts(), ["Web, phone"]);
+    await page.click("#sort-seconds");
+    state.phones = { "/": 1, "/about": 2, "/join": 20 };
+    state.views++;
+    await pass(5);
+    assert.deepEqual(await names(), ["/join", "/about", "/"]);
+    assert.equal(await page.getAttribute("#device-phone", "aria-pressed"), "true");
+    assert.equal(await page.locator("[aria-sort]").innerText(), "Typical time");
+
+    await page.click("#device-all");
+    assert.deepEqual(await names(), ["/about", "/join", "/"]);
+    assert.deepEqual(await page.locator(".screen h3").allInnerTexts(), ["Web, phone", "Web, computer"], "the page is still open, now for each kind");
+    state.phones = {};
+    state.views++;
+    await pass(5);
+    assert.equal(await page.locator(".devices").count(), 0, "nothing to choose between");
+  });
+
   test("every box in the setup prompt and beside a large picture can be ticked", async (t) => {
     const { page } = await open(t);
+    await openAll(page);
     await page.click("#setup");
     const prompt = page.locator(".setup-dialog code");
     await page.click("#dialog-clicks");
@@ -166,18 +216,19 @@ describe("an open dashboard", { concurrency: 4 }, () => {
     assert.equal(await page.isChecked("#dialog-clicks"), true, "the choice is kept");
     await page.keyboard.press("Escape");
 
-    await page.click("#screen-0-open");
+    await page.click("#screen-0-desktop-open");
     await page.click("dialog input[type=checkbox]");
     assert.equal(await page.isChecked("dialog input[type=checkbox]"), false);
   });
 
   test("a large picture can show the clicks of one size of window", async (t) => {
     const { page, state, pass } = await open(t);
-    await page.click("#screen-0-open");
+    await openAll(page);
+    await page.click("#screen-0-desktop-open");
     assert.equal(await page.locator("dialog .sizes").count(), 0, "not without enough clicks");
     await page.keyboard.press("Escape");
 
-    await page.click("#screen-1-open");
+    await page.click("#screen-1-desktop-open");
     const [count, note, image] = [page.locator("dialog .bar label"), page.locator("dialog .note"), page.locator("dialog img")];
     assert.match(await count.innerText(), /40 clicks/, "starts with the size of the picture");
     assert.equal(await note.isVisible(), false);
@@ -191,7 +242,7 @@ describe("an open dashboard", { concurrency: 4 }, () => {
     state.wide = 5;
     state.views++;
     await pass(5);
-    await page.click("#screen-1-open");
+    await page.click("#screen-1-desktop-open");
     await page.click("dialog input[type=checkbox]");
     await page.getByRole("button", { name: /^Wide/ }).click();
     assert.match((await image.getAttribute("src"))!, /layout=desktop-wide.*v=5/);
@@ -201,6 +252,7 @@ describe("an open dashboard", { concurrency: 4 }, () => {
 
   test("a message about a failed upload outlives a refresh", async (t) => {
     const { page, state, pass } = await open(t);
+    await openAll(page);
     const card = page.locator(".screen").first();
     await card.getByRole("button", { name: "Remove" }).click();
     await card.locator(".error").waitFor();
@@ -377,8 +429,8 @@ describe("an open dashboard", { concurrency: 4 }, () => {
     state.views++;
     await pass(5);
     assert.equal((await box(".comparison")).y, (await box(".charts > :last-child")).y);
-    assert.equal((await box(".screen", 5)).y, (await box(".screen")).y);
-    assert.ok((await box(".screen", 6)).y > (await box(".screen")).y);
+    assert.equal((await box(".ranking .page .num")).y, (await box(".ranking .page .split")).y, "a page's numbers are in one line");
+    await openAll(page);
     assert.ok((await box("main")).x + (await box("main")).width > 2500);
 
     await page.locator(".charts summary").first().click();

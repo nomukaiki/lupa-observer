@@ -29,6 +29,17 @@ export const LAYOUT = `multiIf(
   platform = 'ios', if(startsWith(device, 'iPad') AND NOT (window_width > 0 AND window_width < ${IPAD_NARROW}), 'tablet', 'phone'),
   '')`;
 
+/**
+ * The kind of device in SQL, for the events: the layout, or what a platform
+ * without layouts runs on. Never empty.
+ */
+export const DEVICE = `multiIf(
+  platform IN ('web', 'ios'), ${LAYOUT},
+  platform = 'macos', 'desktop',
+  platform = 'watchos', 'watch',
+  platform = 'tvos', 'tv',
+  'other')`;
+
 /** In SQL, for rows with a layout. Empty where the width is not known or the layout is not split. */
 export const SIZE = `multiIf(
   window_width = 0, '',

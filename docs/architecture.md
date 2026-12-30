@@ -128,7 +128,15 @@ For an app with a `site`, the Search view has two halves.
 
 ## Screens
 
-The dashboard shows each screen or page with its picture, its numbers and what people do on it. A picture belongs to an app, a platform, a layout (phone, tablet or desktop, on the web and iOS) and the name sent as `page`, so it goes missing when a screen is renamed. The browser shrinks it to a JPEG before sending it.
+The dashboard compares pages and screens in one table, much like Google Analytics' "Pages and screens" report, with a picture beside the numbers. It shows the 12 with the most users, for all devices or one kind. A row opens to show the page on each kind of device, with its clicks and what people do on it.
+
+- **Kind of device** is the layout on the web and iOS (`layouts.ts`), and the platform elsewhere: computer, watch or TV. Events from before SDK 0.3.0 carry no window size, so there the browser or model decides, and a narrow window on a computer counts as a computer.
+- **People** are counted once per page, once per kind of device, and once overall, so the kinds can add up to more than the whole. Views do add up.
+- **Changes** are against the period before, up to the same time of day.
+- **Typical time** is the median from opening a page to opening the next one in the same session. The last page of a session, and gaps of more than half an hour, do not count, because nothing says when someone left. Google Analytics reports an average of the time in the foreground, which Lupa does not measure, so the two differ.
+- **Clicks** have no change to compare with, and exist only where [they are turned on](#clicks).
+
+A picture belongs to an app, a platform, a layout (phone, tablet or desktop, on the web and iOS) and the name sent as `page`, so it goes missing when a screen is renamed. The browser shrinks it to a JPEG before sending it.
 
 A `track` event without a `page` counts for the last screen shown before it in the same session.
 

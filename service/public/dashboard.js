@@ -3,14 +3,13 @@ import { applicationName, inOrder, openApplications } from "/applications.js";
 import { compact, el, lineChart } from "/chart.js";
 import { morphChildren } from "/morph.js";
 import { SEARCH_RANGES, searchView } from "/search.js";
-import { screenCards } from "/screens.js";
+import { pageTable } from "/screens.js";
 import { openSetup, waiting } from "/setup.js";
 
 const RANGES = { "24h": "24 hours", "7d": "7 days", "30d": "30 days", "90d": "90 days" };
 const PLATFORMS = { web: "Web", ios: "iOS", macos: "macOS", watchos: "watchOS", tvos: "tvOS", visionos: "visionOS", android: "Android" };
 const LISTS = [
   ["event", "Events"],
-  ["page", "Pages and screens"],
   ["referrer", "Referrers"],
   ["country", "Countries"],
   ["os", "Operating systems"],
@@ -344,7 +343,7 @@ function product(known, data, live, screens) {
       ...(!partOf(known) && known.parts.length > 1 ? [comparison(known, data.parts)] : []),
       lineChart("Active users", "Users", points("users")),
       lineChart("Page and screen views", "Views", points("views"))),
-    ...(screens.length > 0 ? [screenCards(known, screens, PLATFORMS, refresh)] : []),
+    ...(screens.pages.length > 0 ? [pageTable(known, screens, PLATFORMS, RANGES[range], refresh)] : []),
     el("div", { class: "lists" }, ...LISTS.filter(([id]) => breakdowns[id].length > 0).map(([id, title]) => list(id, title, breakdowns[id]))),
   ];
 }
@@ -394,7 +393,7 @@ function liveTile(live) {
 function list(id, title, rows) {
   const top = Math.max(...rows.map((r) => r.users));
   return el("section", { class: "card bars" }, el("h2", {}, title), el("table", {},
-    el("thead", {}, el("tr", {}, el("th", { scope: "col" }, "Name"), el("th", { scope: "col", class: "num" }, "Users"), el("th", { scope: "col", class: "num" }, id === "page" ? "Views" : "Events"))),
+    el("thead", {}, el("tr", {}, el("th", { scope: "col" }, "Name"), el("th", { scope: "col", class: "num" }, "Users"), el("th", { scope: "col", class: "num" }, "Events"))),
     el("tbody", {}, ...rows.map((r) => {
       const name = label(id, r.name);
       return el("tr", {},
