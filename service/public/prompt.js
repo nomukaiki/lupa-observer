@@ -86,7 +86,7 @@ export function setupPrompt(app, endpoint, { clicks = false, pictures = false } 
 ${clicks
     ? "- Recording where people click and tap is on in the code above. It sends only the position and the name of the page or screen."
     : `- Leave recording of clicks and taps off (${[web && "data-clicks", apple && "recordsTaps"].filter(Boolean).join(", ")}), unless this project already has it on.`}`],
-    ["Privacy", `- Update the privacy policy, and any other text about tracking or analytics, in every language it exists in, so that it says what is now collected: pages or screens viewed, the actions you recorded, ${clicks ? "where people click or tap, " : ""}the site or campaign a visitor came from, device type, system, browser, app version, language and country, with a random id kept on the device. Lupa is our own and does not store IP addresses.
+    ["Privacy", `- Update the privacy policy, and any other text about tracking or analytics, in every language it exists in, so that it says what is now collected: pages or screens viewed, the actions you recorded, ${clicks ? "where people click or tap, " : ""}the site or campaign a visitor came from, device type, system, browser, app version, language and country, with a random id kept on the device${web ? " (in a browser for 13 months at most, after a yes in Europe outside the UK, with the switch to refuse it)" : ""}. Lupa is our own and does not store IP addresses.
 - If a text promises that there are no analytics or no tracking, correct it and point it out in your report.${apple ? `
 - For App Store apps, the App Privacy answers in App Store Connect must change before the next release: Product Interaction and User ID, linked to the person, used for analytics, not for tracking. You cannot do that from here, so put it in your report. If the project keeps those answers in a file, update it.` : ""}`],
     ["Keep it working", `Add a short "Lupa analytics" section to CLAUDE.md or AGENTS.md, whichever is here (or create the one you read yourself), so that later changes do not lose the tracking. Say where Lupa is started, that each new page or screen needs a fixed name and each important new action a track() call, that names must not change, what must never be sent, ${web ? `that a security policy has to keep allowing ${endpoint}, ` : ""}and that the privacy texts have to match.`],
@@ -123,7 +123,7 @@ function lookFirst(types) {
 }
 
 function webSection({ writeKey, origins, types = [] }, endpoint, clicks) {
-  const tag = (extra = "") => `<script defer src="${endpoint}/lupa.js" data-write-key="${writeKey}"${clicks ? " data-clicks" : ""}${extra}></script>`;
+  const tag = (extra = "") => `<script defer src="${endpoint}/lupa.js" data-write-key="${writeKey}" data-persistence="region"${clicks ? " data-clicks" : ""}${extra}></script>`;
   const only = origins.length > 0
     ? `Lupa accepts website events for this key only from ${origins.join(", ")}. If the site is also served from another address, tell me: that address has to be added to Lupa's settings. From localhost they are refused, which is fine.`
     : "Load the script on the live site only, not on localhost or in previews, so that our own work stays out of the numbers.";
@@ -144,7 +144,10 @@ ${byHand}${types.includes("web-app") ? `
 - A web app nearly always has such paths, for example /projects/123. Go through its list of routes, and take the names from there.
 - If "/" shows the public home page to visitors and something else to people who are signed in, give the second one a name of its own, such as "/home".` : ""}
 - Always write window.lupa?. with the question mark, because ad blockers can stop the script and the site must work without it.
-- If the site asks visitors for consent to analytics, add data-require-consent to the tag, and call window.lupa?.optIn() or window.lupa?.optOut() with their answer.`;
+- Lupa recognises a visitor who comes back by a random id in the browser's local storage. In the UK they must be told and can refuse; in the rest of Europe Lupa keeps no id until they agree. So:
+  - When window.lupa?.shouldAsk is true, show a small question at the edge of the page that does not block it, in the site's own style and every language it exists in, such as "May we recognise this browser when you come back, to count visitors? It is only for our own statistics." Give the two answers the same weight: window.lupa?.remember() for yes, window.lupa?.forget() for no.
+  - On the privacy page, put a switch that shows and changes the choice with the same two calls. It shows window.lupa?.remembered; before there is an answer, it is on unless window.lupa?.shouldAsk is true.
+- If the site already asks visitors for consent to all analytics, use that question instead: add data-require-consent to the tag, and call window.lupa?.optIn() or window.lupa?.optOut() with their answer.`;
 }
 
 function appleSection({ writeKey, types = [] }, endpoint, clicks) {

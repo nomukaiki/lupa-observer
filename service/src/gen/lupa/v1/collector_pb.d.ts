@@ -210,6 +210,11 @@ export declare type Event = Message<"lupa.v1.Event"> & {
    * @generated from field: lupa.v1.Size window = 12;
    */
   window?: Size | undefined;
+
+  /**
+   * @generated from field: lupa.v1.VisitorIdentity identity = 13;
+   */
+  identity: VisitorIdentity;
 };
 
 /**
@@ -348,6 +353,39 @@ export enum EventType {
  * Describes the enum lupa.v1.EventType.
  */
 export declare const EventTypeSchema: GenEnum<EventType>;
+
+/**
+ * How long the anonymous id lasts, which decides whether someone can be recognised.
+ *
+ * @generated from enum lupa.v1.VisitorIdentity
+ */
+export enum VisitorIdentity {
+  /**
+   * From an SDK that does not say. Apps have always kept theirs.
+   *
+   * @generated from enum value: VISITOR_IDENTITY_UNSPECIFIED = 0;
+   */
+  UNSPECIFIED = 0,
+
+  /**
+   * Until it is reset or expires, so a later visit has the same one.
+   *
+   * @generated from enum value: VISITOR_IDENTITY_KEPT = 1;
+   */
+  KEPT = 1,
+
+  /**
+   * Only while the page is open: the next page load has another one.
+   *
+   * @generated from enum value: VISITOR_IDENTITY_PAGE = 2;
+   */
+  PAGE = 2,
+}
+
+/**
+ * Describes the enum lupa.v1.VisitorIdentity.
+ */
+export declare const VisitorIdentitySchema: GenEnum<VisitorIdentity>;
 
 /**
  * Open to anyone who has an app's write key.

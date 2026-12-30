@@ -6,7 +6,7 @@ import { compressionGzip, rejectInvalidNodeRequest, universalRequestFromNodeRequ
 import type { Apps } from "./apps.ts";
 import type { Store } from "./clickhouse.ts";
 import type { AppConfig, Config } from "./config.ts";
-import { type CollectRequest, CollectRequestSchema, CollectorService, EventType } from "./gen/lupa/v1/collector_pb.js";
+import { type CollectRequest, CollectRequestSchema, CollectorService, EventType, VisitorIdentity } from "./gen/lupa/v1/collector_pb.js";
 import { HttpError, readBody, readBytes, send } from "./http.ts";
 import { MAX_BODY_BYTES, MAX_EVENTS, toRows } from "./ingest.ts";
 import { IngestLimits, visitorAddress } from "./limits.ts";
@@ -32,6 +32,11 @@ const TYPES: Partial<Record<EventType, string>> = {
   [EventType.PAGE]: "page",
   [EventType.SCREEN]: "screen",
   [EventType.IDENTIFY]: "identify",
+};
+
+const IDENTITIES: Partial<Record<VisitorIdentity, string>> = {
+  [VisitorIdentity.KEPT]: "kept",
+  [VisitorIdentity.PAGE]: "page",
 };
 
 /** Whose allowance a request counts against. Undefined: only the app's. */
@@ -203,6 +208,7 @@ function toBody(request: CollectRequest): Json {
         referrer: event.referrer,
         utm: event.utm,
         window: event.window,
+        identity: IDENTITIES[event.identity],
         properties: event.properties,
       })),
       ...request.taps.map((tap) => ({ id: tap.id, type: "tap", timestamp: iso(tap.timestamp), page: tap.page, x: tap.x, y: tap.y, window: tap.window })),

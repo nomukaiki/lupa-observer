@@ -24,6 +24,16 @@ export interface Totals {
   events: number;
 }
 
+/** The users of a period, each in one of the three. */
+export interface Returning {
+  /** Seen for the first time in this period. */
+  fresh: number;
+  /** Also seen before it. */
+  returning: number;
+  /** On a website that keeps no id in the browser: every page load is another one of these. */
+  unrecognised: number;
+}
+
 export interface Point {
   /** "2026-12-23" for a day, unix seconds for an hour. */
   t: string | number;
@@ -40,6 +50,7 @@ export interface Row {
 export interface Overview {
   current: Totals;
   previous: Totals;
+  recognition: Returning;
   series: Point[];
   breakdowns: Record<Dimension, Row[]>;
   /** The same period by application, those with the most people first. */
@@ -178,11 +189,22 @@ export async function overview(store: Store, filter: Filter): Promise<Overview> 
   const totals = (where: string) => store.query<Totals>(`WITH ${PEOPLE} SELECT ${TOTALS} FROM e WHERE ${where}`, params);
   const dimensions = Object.keys(DIMENSIONS) as Dimension[];
 
-  const [current, previous, series, parts, ...rows] = await Promise.all([
+  const [current, previous, recognition, series, parts, ...rows] = await Promise.all([
     totals(`event_time >= ${p.since}`),
     // The same stretch one period earlier, up to the same time of day: today is
     // never complete, so comparing with a complete day would always look like a fall.
     totals(`event_time >= ${p.since} - INTERVAL {days:UInt16} DAY AND event_time < now() - INTERVAL {days:UInt16} DAY`),
+    // Someone is recognised once any of their events says that the id is kept, so
+    // events from before the SDKs said so count as well. Apps always kept theirs.
+    store.query<Returning>(
+      `WITH ${PEOPLE}, people AS (
+         SELECT min(event_time) >= ${p.since} AS is_new,
+                max(platform != 'web' OR user_id != '' OR identity = 'kept') AS recognised
+         FROM e GROUP BY person HAVING max(event_time) >= ${p.since}
+       )
+       SELECT countIf(recognised AND is_new) AS fresh, countIf(recognised AND NOT is_new) AS returning, countIf(NOT recognised) AS unrecognised FROM people`,
+      params,
+    ),
     store.query<Point>(
       `WITH ${PEOPLE}, buckets AS (
          SELECT ${p.bucket} AS bucket, uniqExact(person) AS users, countIf(event_type IN ('page', 'screen')) AS views
@@ -208,6 +230,7 @@ export async function overview(store: Store, filter: Filter): Promise<Overview> 
   return {
     current: current[0]!,
     previous: previous[0]!,
+    recognition: recognition[0]!,
     series,
     parts,
     breakdowns: Object.fromEntries(dimensions.map((d, i) => [d, rows[i]!])) as Record<Dimension, Row[]>,

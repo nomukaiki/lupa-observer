@@ -26,7 +26,7 @@ async function open(t: TestContext, address = "/?app=site") {
   t.after(() => assert.deepEqual(errors, []));
 
   /** What the server knows. `views` of the screens are by page, most used first. */
-  const state = { views: 10, other: 1, status: 200, wide: null as number | null, screens: [["/", 7], ["/about", 3]] as [string, number][], asked: [] as string[], parts: [] as string[], types: [] as string[], website: [] as string[], params: "", added: [] as string[], refuse: "" };
+  const state = { views: 10, other: 1, status: 200, wide: null as number | null, screens: [["/", 7], ["/about", 3]] as [string, number][], asked: [] as string[], parts: [] as string[], types: [] as string[], website: [] as string[], params: "", added: [] as string[], refuse: "", unrecognised: 0 };
   const day = (n: number) => `2026-12-${String(n).padStart(2, "0")}`;
   const answers: Record<string, () => unknown> = {
     changes: () => ({ site: `events ${state.views}`, ios: `events ${state.other}` }),
@@ -40,7 +40,7 @@ async function open(t: TestContext, address = "/?app=site") {
     overview: () => {
       const totals = { users: state.views, sessions: state.views, views: state.views, events: state.views };
       return {
-        current: totals, previous: totals,
+        current: totals, previous: totals, recognition: { fresh: state.views - 4, returning: 4, unrecognised: state.unrecognised },
         parts: state.parts.map((id) => ({ id, n: ["website", "ios", "macos"].indexOf(id) + 1 })).map(({ id, n }) => ({ id, users: n, sessions: n, views: n, events: n })),
         series: Array.from({ length: 7 }, (_, i) => ({ t: day(i + 1), users: state.views, views: i === 6 ? state.views : 5 })),
         breakdowns: Object.fromEntries(["event", "page", "referrer", "country", "os", "browser", "device", "app_version"].map((d) => [d, [{ name: `${d} name`, users: state.views, events: state.views }]])),
@@ -147,6 +147,19 @@ describe("an open dashboard", { concurrency: 4 }, () => {
     await pass(5);
     assert.equal(await views(page).textContent(), "13");
     assert.ok(await page.locator("dialog").isVisible());
+  });
+
+  test("says how many users came back, and when it cannot tell", async (t) => {
+    const { page, state, pass } = await open(t);
+    const card = page.locator(".card", { hasText: "New and returning users" });
+    const rows = () => card.locator("tbody tr").allInnerTexts();
+    assert.deepEqual((await rows()).map((r) => r.split(/\s+/)), [["Returning", "4", "40%"], ["New", "6", "60%"]]);
+    assert.doesNotMatch(await card.innerText(), /recognised/);
+    state.unrecognised = 10;
+    state.views = 14;
+    await pass(5);
+    assert.match((await rows())[2]!, /Not recognised\s+10\s+42%/);
+    assert.match(await card.innerText(), /each page load counts as a new user/);
   });
 
   test("every box in the setup prompt and beside a large picture can be ticked", async (t) => {

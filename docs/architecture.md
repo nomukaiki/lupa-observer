@@ -61,6 +61,7 @@ curl https://lupa.observer/lupa.v1.CollectorService/Collect -H 'Content-Type: ap
 - **Sent twice, stored once.** The event id is part of the table's sorting key, `ReplacingMergeTree` drops the copies, and queries read with `FINAL`.
 - **Wrong device clocks** are corrected with `sent_at` when they are more than 5 minutes off.
 - **People.** Once an anonymous id is seen with a user id, all its events count as that user, including those from before signing in.
+- **Who can be recognised.** Every event has an anonymous id. Apps keep theirs, and so does a browser with `local` persistence, for 13 months at most. With `memory` each page load has another one. `identity` on an event says which it was, so the dashboard can keep new, returning and not recognised users apart. New means first seen in the period shown, in the application shown.
 - **Tenants.** `workspace_id` comes first in the sorting key and is in every query. There is one workspace today.
 
 ### Limits
@@ -167,7 +168,7 @@ With `data-clicks` or `recordsTaps`, the SDKs also send a `Tap` with an id, a ti
 - The IP address is never stored; it is held in memory for a few minutes to [limit floods](#limits). The country comes from the `CF-IPCountry` header that Cloudflare adds (`LUPA_COUNTRY_HEADER` names another; the Worker in `infra/cloudflare` sends `X-Visitor-Country`), so without a proxy in front there is no country, and a client could make one up. The host's own request logs may still hold IP addresses for a while: Cloud Run's do.
 - The web SDK sends the path of a page, never its query string, and only the host of the page that linked to it.
 - Browser and system are stored as families ("Safari", "iOS"), not as the full user agent.
-- The SDKs keep a random id on the device but set no cookies. In the EU and UK that id needs consent just as a cookie does: use `requireConsent`, or `persistence: "memory"` on the web.
+- The SDKs keep a random id on the device but set no cookies. In the EU that id generally needs consent, just as a cookie does: use `requireConsent`, or on the web `persistence: "memory"`, which counts visits without an id until the visitor agrees and the site calls `remember()`. `persistence: "region"` does that in Europe outside the UK, by the browser's time zone, and keeps the id elsewhere. Since the Data (Use and Access) Act 2025, the UK also allows it without consent for statistics about one's own service, if people are told and can easily refuse, which is what `forget()` is for.
 - The pictures of websites show what any visitor sees. Take the ones you add yourself with made-up data: everyone who can sign in to the dashboard sees them.
 - Both SDKs have `optOut()`, which also deletes what is on the device.
 

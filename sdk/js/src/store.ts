@@ -23,6 +23,15 @@ export class Store {
     return this.memory.get(key) ?? null;
   }
 
+  /** Whether the next page load will find it: not when the browser blocks storage. */
+  keeps(key: string): boolean {
+    try {
+      return this.persistent && localStorage.getItem(PREFIX + key) !== null;
+    } catch {
+      return false;
+    }
+  }
+
   set(key: string, value: string): void {
     if (this.persistent) {
       try {

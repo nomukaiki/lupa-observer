@@ -11,9 +11,10 @@ const site: App = { name: "Site", writeKey: "lw_site_key", origins: ["https://si
 
 test("the setup prompt needs nothing filled in", () => {
   const prompt = setupPrompt(site, "https://lupa.example");
-  assert.ok(prompt.includes('<script defer src="https://lupa.example/lupa.js" data-write-key="lw_site_key"></script>'));
+  assert.ok(prompt.includes('<script defer src="https://lupa.example/lupa.js" data-write-key="lw_site_key" data-persistence="region"></script>'));
   assert.ok(prompt.includes('Lupa.start(writeKey: "lw_site_key", endpoint: URL(string: "https://lupa.example")!)'));
   assert.ok(prompt.includes("only from https://site.example."));
+  assert.match(prompt, /shouldAsk is true, show a small question/);
   assert.doesNotMatch(prompt, /undefined|YOUR_|lw_…/);
 });
 

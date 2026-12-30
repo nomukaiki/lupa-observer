@@ -6,6 +6,7 @@ import type { Event, Size, Tap } from "./client.ts";
 type Bytes = number[];
 
 const TYPES = { track: 1, page: 2, identify: 4 };
+const IDENTITIES = { kept: 1, page: 2 };
 const utf8 = new TextEncoder();
 
 export function encodeBatch(writeKey: string, appVersion: string | undefined, sdkVersion: string, events: (Event | Tap)[]): Uint8Array<ArrayBuffer> {
@@ -50,6 +51,7 @@ export function encodeBatch(writeKey: string, appVersion: string | undefined, sd
         }
         properties(item, 11, event.properties);
         size(item, 12, event.window);
+        if (event.identity) number(item, 13, IDENTITIES[event.identity]);
       });
     }
   }

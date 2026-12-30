@@ -330,7 +330,7 @@ function filters(known) {
 
 function product(known, data, live, screens) {
   const { range } = view();
-  const { current, previous, series, breakdowns } = data;
+  const { current, previous, recognition, series, breakdowns } = data;
   const points = (key) => series.map((p) => ({ label: when(p.t), value: p[key] }));
   return [
     filters(known),
@@ -342,6 +342,7 @@ function product(known, data, live, screens) {
       tile("Events", current.events, previous.events, range)),
     el("div", { class: "charts" },
       ...(!partOf(known) && known.parts.length > 1 ? [comparison(known, data.parts)] : []),
+      ...(current.users > 0 ? [returningUsers(recognition, range)] : []),
       lineChart("Active users", "Users", points("users")),
       lineChart("Page and screen views", "Views", points("views"))),
     ...(screens.length > 0 ? [screenCards(known, screens, PLATFORMS, refresh)] : []),
@@ -362,6 +363,23 @@ function comparison(app, parts) {
         ...[r.users, r.sessions, r.views, r.events].map((n) => el("td", { class: "num" }, compact(n)))))))),
     el("p", { class: "muted" }, "Someone who uses two of these counts in both."));
   card.key = "comparison";
+  return card;
+}
+
+/** How many of the users were here before. */
+function returningUsers({ fresh, returning, unrecognised }, range) {
+  const total = Math.max(1, fresh + returning + unrecognised);
+  const rows = [["Returning", returning], ["New", fresh], ...(unrecognised > 0 ? [["Not recognised", unrecognised]] : [])];
+  const card = el("section", { class: "card bars returning" }, el("h2", {}, "New and returning users"),
+    el("table", {},
+      el("thead", {}, el("tr", {}, el("th", { scope: "col" }, "Users"), ...["Number", "Share"].map((h) => el("th", { scope: "col", class: "num" }, h)))),
+      el("tbody", {}, ...rows.map(([name, n]) => el("tr", {},
+        el("td", {}, el("span", {}, name), el("progress", { max: total, value: n, "aria-hidden": "true" })),
+        el("td", { class: "num" }, compact(n)),
+        el("td", { class: "num" }, `${Math.round((n / total) * 100)}%`))))),
+    el("p", { class: "muted" }, `Returning users were also here before these ${RANGES[range]}.${unrecognised > 0
+      ? " Those not recognised are on a website that keeps no ID in the browser: each page load counts as a new user, so there are fewer people than it seems." : ""}`));
+  card.key = "returning";
   return card;
 }
 

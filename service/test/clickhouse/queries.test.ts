@@ -65,6 +65,28 @@ test("counts what was sent, once, for the person who did it", async (t) => {
   assert.deepEqual(summary[1]!.parts.map((p) => [p.id, p.activeNow]), [["ios", 2], ["watchos", 1]]);
 });
 
+test("users are new, returning or not recognised, each in one of them", async (t) => {
+  const own = { ...config, workspace: `test-${crypto.randomUUID()}` };
+  const mine = { ...filter, workspace: own.workspace };
+  const base = await serve(t, db, own);
+  const seen = (who: string, days: number, more = {}) => event({ type: "page", name: "page_view", page: "/", anonymous_id: who, timestamp: daysAgo(days), ...more });
+  await post(base, batch([
+    seen("back", 9, { identity: "kept" }), seen("back", 1, { identity: "kept" }), seen("back", 0, { identity: "kept" }),
+    seen("first", 1, { identity: "kept" }),
+    seen("load-1", 1, { identity: "page" }), seen("load-2", 1, { identity: "page" }),
+    seen("old-script", 1),
+    seen("updated", 9), seen("updated", 0, { identity: "kept" }), // The site's script began to say so in between.
+    seen("gone", 9, { identity: "kept" }),
+    seen("laptop", 0, { identity: "page", user_id: "user-1" }),
+  ], { context: { platform: "web" } }));
+  await post(base, batch([seen("phone", 9, { user_id: "user-1" })])); // The same person's phone, whose SDK never says.
+  const { current, recognition } = await overview(db, mine);
+  assert.deepEqual(recognition, { fresh: 1, returning: 3, unrecognised: 3 });
+  assert.equal(current.users, 7);
+  assert.deepEqual((await overview(db, { ...mine, range: "30d" })).recognition, { fresh: 5, returning: 0, unrecognised: 3 });
+  assert.deepEqual((await overview(db, { ...mine, part: "web" })).recognition, { fresh: 2, returning: 2, unrecognised: 3 }, "new to this application");
+});
+
 test("an app that never sent anything has zeros, not an error", async () => {
   const empty = { ...filter, workspace: "nobody" };
   assert.deepEqual((await overview(db, empty)).current, { users: 0, sessions: 0, views: 0, events: 0 });
